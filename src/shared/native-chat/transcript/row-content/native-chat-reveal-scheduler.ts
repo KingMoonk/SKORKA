@@ -128,12 +128,13 @@ export function createNativeChatRevealScheduler(
       },
       Math.max(0, due - from) + HIDDEN_STEP_MS
     )
-    if (frame !== undefined) {
-      return
-    }
     // Frames between steps are only waited through: a long wait sleeps until a frame before the step.
     // Waking two frames early leaves a gap between frames to keep reading the display's rate.
     if (due - from > (PARK_FRAMES + 1) * period) {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame)
+        frame = undefined
+      }
       lastFrame = undefined
       park = setTimeout(
         () => {
@@ -142,6 +143,9 @@ export function createNativeChatRevealScheduler(
         },
         due - from - PARK_FRAMES * period
       )
+      return
+    }
+    if (frame !== undefined) {
       return
     }
     frame = requestAnimationFrame(onFrame)
@@ -177,6 +181,10 @@ export function createNativeChatRevealScheduler(
         row.redrawsWhole ||=
           row.stepCosts.length === STEP_COST_SAMPLES &&
           medianStepCost(row.stepCosts) > NATIVE_CHAT_WHOLE_REDRAW_STEP_MS
+        // Reschedule when commit cost arrives after request() so backoff parks and delays hidden fallback.
+        if (waiting.size > 0) {
+          schedule(performance.now())
+        }
       },
       redrawsWhole: () => row.redrawsWhole,
       request: (step) => {

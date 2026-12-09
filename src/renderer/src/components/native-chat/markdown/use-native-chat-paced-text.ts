@@ -1,5 +1,4 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
 import {
   selectedFadingWords,
   watchDocumentRange
@@ -38,8 +37,8 @@ const FADE_MAX_CHARS = 1500
 /** Reduced motion still steps on the clock, so slow replies back off, but each step shows all it has. */
 const PLAIN_REVEAL_MS = 1
 
-/** Text arrives every 60 ms; stepping faster would parse and draw the reply again between arrivals. */
-const ARRIVAL_STEP_MS = 60
+/** Step at 60 Hz when render cost is low; slow steps still back off via REVEAL_BUSY_SHARE. */
+const ARRIVAL_STEP_MS = 16
 /** A reply that renders slowly leaves most of the thread to typing and scrolling. Until a reply
  *  switches to its saves (a 100 ms step), steps stay under 0.4 s apart, so none is a visible pause. */
 const REVEAL_BUSY_SHARE = 1 / 4
@@ -225,9 +224,33 @@ export function useNativeChatPacedText(
   const behind = shown < source.length
   // The length on screen; a tick that holds a partial word renders nothing, so it is not timed.
   const onScreen = useRef(initial.shown)
+  const stepDispatchedAtRef = useRef<{ at: number; target: number } | null>(null)
   useLayoutEffect(() => {
     onScreen.current = shown
-  }, [shown])
+    const dispatched = stepDispatchedAtRef.current
+    stepDispatchedAtRef.current = null
+    if (!dispatched || shown !== dispatched.target) {
+      return
+    }
+    frames.stepCost?.(performance.now() - dispatched.at)
+    if (savedRevision === undefined || !frames.redrawsWhole?.() || pace.current.drawsWhole) {
+      return
+    }
+    // From here it shows each save as main does, finishing the reveal of the one it has.
+    const onScreenText = pace.current.source.slice(0, shown)
+    const save = saved.current.revision === savedRevision ? saved.current.text : ''
+    const nextSource =
+      save.length > onScreenText.length && save.startsWith(onScreenText) ? save : onScreenText
+    saved.current = { revision: savedRevision, text: nextSource }
+    setSavedState(saved.current)
+    const arrivals =
+      nextSource.length > shown
+        ? [{ from: shown, to: nextSource.length, at: performance.now() }]
+        : []
+    pace.current = { source: nextSource, shown, arrivals, drawsWhole: true, savedAt: savedRevision }
+    reveals?.drawn.set(rowKey, pace.current)
+    setDrawsWhole(true)
+  }, [shown, frames, savedRevision, reveals, rowKey])
   useEffect(() => {
     if (!behind) {
       if (!streaming) {
@@ -249,7 +272,7 @@ export function useNativeChatPacedText(
         documentInputPending
       )
     }
-    return playNativeChatTextRevealOnClock(
+    const stop = playNativeChatTextRevealOnClock(
       () => pace.current,
       (next) => {
         pace.current = next
@@ -257,35 +280,17 @@ export function useNativeChatPacedText(
         if (next.shown === onScreen.current) {
           return
         }
-        // Rendered here, so a step's cost is its own render and never the work queued before it.
-        const startedAt = performance.now()
-        flushSync(() => setShown(next.shown))
-        frames.stepCost?.(performance.now() - startedAt)
-        if (savedRevision !== undefined && frames.redrawsWhole?.() && !pace.current.drawsWhole) {
-          // From here it shows each save as main does, finishing the reveal of the one it has.
-          const onScreenText = pace.current.source.slice(0, next.shown)
-          const save = saved.current.revision === savedRevision ? saved.current.text : ''
-          const source =
-            save.length > onScreenText.length && save.startsWith(onScreenText) ? save : onScreenText
-          saved.current = { revision: savedRevision, text: source }
-          setSavedState(saved.current)
-          pace.current = {
-            source,
-            shown: next.shown,
-            arrivals:
-              source.length > next.shown
-                ? [{ from: next.shown, to: source.length, at: performance.now() }]
-                : [],
-            drawsWhole: true,
-            savedAt: savedRevision
-          }
-          reveals?.drawn.set(rowKey, pace.current)
-          setDrawsWhole(true)
-        }
+        // Let React schedule commits normally so keystrokes are not blocked by flushSync.
+        stepDispatchedAtRef.current = { at: performance.now(), target: next.shown }
+        setShown(next.shown)
       },
       frames,
       revealMs
     )
+    return () => {
+      stop()
+      stepDispatchedAtRef.current = null
+    }
   }, [
     behind,
     source,

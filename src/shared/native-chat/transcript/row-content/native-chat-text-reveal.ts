@@ -7,7 +7,7 @@ export function isSpacelessScriptChar(char: string): boolean {
   return SPACELESS_SCRIPT_CHAR.test(char)
 }
 
-export const NATIVE_CHAT_TEXT_REVEAL_DELAY_MS = 350
+export const NATIVE_CHAT_TEXT_REVEAL_DELAY_MS = 140
 
 type TextArrival = { from: number; to: number; at: number }
 
@@ -38,6 +38,23 @@ export type NativeChatTextRevealFrames = {
 
 function endsWord(char: string): boolean {
   return /\s/.test(char) || isSpacelessScriptChar(char)
+}
+
+function firstChunkEnd(text: string): number {
+  let end = 0
+  while (end < text.length && /\s/.test(text[end])) {
+    end += 1
+  }
+  if (end >= text.length) {
+    return text.length
+  }
+  if (isSpacelessScriptChar(text[end])) {
+    return end + 1
+  }
+  while (end < text.length && !endsWord(text[end])) {
+    end += 1
+  }
+  return end
 }
 
 export function pacedTextEnd(text: string, position: number, holdPartialWord: boolean): number {
@@ -101,11 +118,21 @@ export function advanceNativeChatText(
       due = Math.max(due, arrival.to)
     }
   }
-  const shown = Math.max(due, pacedTextEnd(previous.source, position, due < previous.source.length))
+  // Paint the first chunk immediately without holding the first token for trailing whitespace.
+  const firstPaint = previous.shown === 0 && previous.source.length > 0
+  const floor = firstPaint ? firstChunkEnd(previous.source) : 0
+  const shown = Math.max(
+    due,
+    floor,
+    pacedTextEnd(previous.source, position, due < previous.source.length && !firstPaint)
+  )
+  const nextShown = Math.max(previous.shown, shown)
   return {
     ...previous,
-    shown: Math.max(previous.shown, shown),
-    arrivals: previous.arrivals.filter((arrival) => arrival.at + revealMs > now)
+    shown: nextShown,
+    arrivals: previous.arrivals.filter(
+      (arrival) => arrival.at + revealMs > now && arrival.to > nextShown
+    )
   }
 }
 

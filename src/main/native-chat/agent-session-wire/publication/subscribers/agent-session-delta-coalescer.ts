@@ -86,6 +86,8 @@ export function createAgentSessionDeltaCoalescer(
       dirty: boolean
       /** Text grew since the last actual emit (including windows skipped by shouldEmit). */
       unemitted: boolean
+      /** Leading-edge flush has already been scheduled for this stream's first non-empty delta. */
+      emittedOnce: boolean
       /** Appends since the text was last copied flat. */
       links: number
       /** How many leading chunks are copies of their own, not raw deltas that may pin a larger string. */
@@ -94,20 +96,28 @@ export function createAgentSessionDeltaCoalescer(
   >()
   let totalRetainedBytes = 0
   let cancelTimer: (() => void) | null = null
+  let timerImmediate = false
   const evictable = new Set<string>()
+
+  const clearTimer = (): void => {
+    cancelTimer?.()
+    cancelTimer = null
+    timerImmediate = false
+  }
+
+  const snapshotOf = (stream: Stream): AgentSessionDeltaSnapshot => ({
+    text: joined(stream),
+    observedBytes: stream.observedBytes,
+    truncated: stream.truncated
+  })
 
   const emitStream = (
     key: string,
     stream: Stream,
     target: AgentSessionDeltaCoalescerDeps['emit']
   ): boolean => {
-    const text = joined(stream)
-    const emitted = target(key, text, {
-      text,
-      observedBytes: stream.observedBytes,
-      truncated: stream.truncated
-    })
-    if (emitted === false) {
+    const snap = snapshotOf(stream)
+    if (target(key, snap.text, snap) === false) {
       return false
     }
     stream.dirty = false
@@ -138,11 +148,26 @@ export function createAgentSessionDeltaCoalescer(
     return emitStream(key, stream, deps.onEvict ?? deps.emit)
   }
 
-  const scheduleFlush = (): void => {
-    cancelTimer ??= schedule(() => {
-      cancelTimer = null
-      flushAll()
-    }, windowMs)
+  const scheduleFlush = (immediate = false): void => {
+    if (immediate ? timerImmediate : cancelTimer !== null) {
+      return
+    }
+    if (immediate) {
+      clearTimer()
+      timerImmediate = true
+    }
+    let fired = false
+    const cancel = schedule(
+      () => {
+        fired = true
+        clearTimer()
+        flushAll()
+      },
+      immediate ? 0 : windowMs
+    )
+    if (!fired) {
+      cancelTimer = cancel
+    }
   }
 
   type Stream = NonNullable<ReturnType<typeof streams.get>>
@@ -177,8 +202,7 @@ export function createAgentSessionDeltaCoalescer(
   }
 
   const flushAll = (): boolean => {
-    cancelTimer?.()
-    cancelTimer = null
+    clearTimer()
     let emitted = true
     for (const key of streams.keys()) {
       emitted = flushKey(key) && emitted
@@ -226,7 +250,8 @@ export function createAgentSessionDeltaCoalescer(
           observedBytes: 0,
           truncated: false,
           dirty: false,
-          unemitted: false
+          unemitted: false,
+          emittedOnce: false
         }
         if (!deps.isProtected?.(key)) {
           evictable.add(key)
@@ -257,9 +282,11 @@ export function createAgentSessionDeltaCoalescer(
         stream.dirty = true
         stream.unemitted = true
       }
+      const leadingEdge = !stream.emittedOnce
+      stream.emittedOnce = true
       streams.set(key, stream)
-      // Share one timer across streams to bound wakeups per window.
-      scheduleFlush()
+      // Flush the first non-empty delta immediately for TTFT; coalesce subsequent deltas per window.
+      scheduleFlush(leadingEdge)
       return true
     },
     flush: flushKey,
@@ -273,8 +300,7 @@ export function createAgentSessionDeltaCoalescer(
       }
     },
     dispose: () => {
-      cancelTimer?.()
-      cancelTimer = null
+      clearTimer()
       streams.clear()
       evictable.clear()
       totalRetainedBytes = 0
@@ -299,28 +325,11 @@ export function createAgentSessionDeltaCoalescer(
     },
     snapshot: (key) => {
       const stream = streams.get(key)
-      return stream
-        ? {
-            text: joined(stream),
-            observedBytes: stream.observedBytes,
-            truncated: stream.truncated
-          }
-        : null
+      return stream ? snapshotOf(stream) : null
     },
     dirty: () =>
       [...streams].flatMap(([key, stream]) =>
-        stream.dirty
-          ? [
-              {
-                key,
-                snapshot: {
-                  text: joined(stream),
-                  observedBytes: stream.observedBytes,
-                  truncated: stream.truncated
-                }
-              }
-            ]
-          : []
+        stream.dirty ? [{ key, snapshot: snapshotOf(stream) }] : []
       ),
     markFlushed: (key) => {
       const stream = streams.get(key)

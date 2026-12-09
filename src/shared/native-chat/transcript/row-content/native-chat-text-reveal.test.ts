@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { receiveNativeChatText, startNativeChatTextReveal } from './native-chat-text-reveal'
+import {
+  NATIVE_CHAT_TEXT_REVEAL_DELAY_MS,
+  advanceNativeChatText,
+  receiveNativeChatText,
+  startNativeChatTextReveal
+} from './native-chat-text-reveal'
 import { nativeChatRevealStepFrames } from './native-chat-reveal-scheduler'
 
 let clock = 0
@@ -155,5 +160,56 @@ describe('a reply redrawn whole each step', () => {
     expect(startNativeChatTextReveal(text(1000), true, remembered, true, 0).drawsWhole).toBe(true)
     expect(receiveNativeChatText(remembered, 'other', true, false, 0).drawsWhole).toBe(true)
     expect(receiveNativeChatText(remembered, text(1100), false, true, 0).drawsWhole).toBe(true)
+  })
+})
+
+describe('first-token immediate paint and 60 Hz pacing', () => {
+  it('paints the first token without waiting for trailing whitespace or reveal delay, then holds mid-stream partial words', () => {
+    expect(NATIVE_CHAT_TEXT_REVEAL_DELAY_MS).toBe(140)
+    const initial = startNativeChatTextReveal('P2-TTFT-1', true, undefined, true, 0)
+    expect(initial.shown).toBe(0)
+    // First token with no trailing space paints immediately on the first tick.
+    const first = advanceNativeChatText(initial, 16)
+    expect(first.shown).toBe('P2-TTFT-1'.length)
+    expect(first.arrivals).toEqual([])
+
+    // Leading whitespace does not block the first visible word.
+    const leadingWs = startNativeChatTextReveal('  Hello world', true, undefined, true, 0)
+    expect(advanceNativeChatText(leadingWs, 0).shown).toBe('  Hello'.length)
+
+    // Subsequent partial words are still held back until whitespace or reveal delay elapses.
+    const next = receiveNativeChatText(first, 'P2-TTFT-1 partial', true, false, 20)
+    expect(next.shown).toBe('P2-TTFT-1'.length)
+    expect(advanceNativeChatText(next, 20 + NATIVE_CHAT_TEXT_REVEAL_DELAY_MS).shown).toBe(
+      'P2-TTFT-1 partial'.length
+    )
+  })
+
+  it('steps every 60 Hz frame when stepMs is 16 and still backs off when commit cost arrives after request', () => {
+    const gaps = spacings(stepTimes(() => 1000 / 60, 120, 2, nativeChatRevealStepFrames(16, 1 / 4)))
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(16 + 1000 / 60 + 0.01)
+    expect(Math.min(...gaps)).toBeGreaterThanOrEqual(16 - 0.01)
+
+    // Simulate useLayoutEffect reporting a slow 200 ms commit cost AFTER frames.request(step).
+    const frames = nativeChatRevealStepFrames(16, 1 / 4)
+    const steps: number[] = []
+    const step = (): void => {
+      steps.push(clock)
+      frames.request(step)
+      clock += 200
+      frames.stepCost?.(200)
+    }
+    frames.request(step)
+    for (let frame = 0; frame < 120; frame += 1) {
+      const at = clock + 1000 / 60
+      vi.advanceTimersByTime(at - clock)
+      clock = at
+      const due = [...callbacks.values()]
+      callbacks.clear()
+      due.forEach((callback) => callback(at))
+    }
+    // 200 ms / 0.25 = 800 ms spacing; hidden fallback timer must not fire early at ~116 ms.
+    expect(steps.length).toBeGreaterThanOrEqual(2)
+    expect(steps[1]! - steps[0]!).toBeGreaterThanOrEqual(800 - 0.01)
   })
 })

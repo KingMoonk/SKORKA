@@ -1,7 +1,21 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
+import type * as ReactDOM from 'react-dom'
 import { afterEach, expect, it, vi } from 'vitest'
+
+const { flushSyncSpy } = vi.hoisted(() => ({ flushSyncSpy: vi.fn() }))
+
+vi.mock('react-dom', async (importOriginal) => {
+  const actual = await importOriginal<typeof ReactDOM>()
+  return {
+    ...actual,
+    flushSync: ((fn: () => unknown) => {
+      flushSyncSpy()
+      return actual.flushSync(fn)
+    }) as typeof actual.flushSync
+  }
+})
 import { useNativeChatPacedText } from './use-native-chat-paced-text'
 import {
   NativeChatHeldTextSessionContext,
@@ -90,12 +104,12 @@ it('shows a reply redrawn whole only at its saves, revealed as main reveals them
     rerender({ text: 'one two three', revision: 1 })
     act(() => vi.advanceTimersByTime(1000))
     expect(result.current.text).toBe('one')
-    // A save is revealed over main's 350 ms, then shown whole.
+    // A save is revealed over main's 140 ms, then shown whole.
     rerender({ text: 'one two three four', revision: 2 })
-    act(() => vi.advanceTimersByTime(200))
+    act(() => vi.advanceTimersByTime(70))
     expect(result.current.text.length).toBeGreaterThan(3)
     expect(result.current.text.length).toBeLessThan(18)
-    act(() => vi.advanceTimersByTime(300))
+    act(() => vi.advanceTimersByTime(140))
     expect(result.current.text).toBe('one two three four')
     expect(result.current.fadeFrom).toBeUndefined()
   } finally {
@@ -403,4 +417,83 @@ it("withdraws its chat's live text while a reply shows only its saves, until the
   expect(interest.shown()).toBe(false)
   rerender({ streaming: false })
   expect(interest.shown()).toBe(true)
+})
+
+it('reveals first token without flushSync and still falls back to saves after slow commits', () => {
+  vi.useFakeTimers({
+    toFake: [
+      'requestAnimationFrame',
+      'cancelAnimationFrame',
+      'performance',
+      'setTimeout',
+      'clearTimeout'
+    ]
+  })
+  flushSyncSpy.mockClear()
+  try {
+    const { reveals } = createNativeChatReplyRevealTracker()
+    reveals.begun.add('reply-ttft')
+    const root = { current: null }
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <NativeChatReplyRevealsContext.Provider value={reveals}>
+        <NativeChatSaveFallbackContext.Provider value>
+          {children}
+        </NativeChatSaveFallbackContext.Provider>
+      </NativeChatReplyRevealsContext.Provider>
+    )
+
+    // Single partial token with no trailing whitespace paints immediately without waiting 140 ms.
+    const single = renderHook(
+      ({ text }) => useNativeChatPacedText('reply-ttft', text, true, root, 1),
+      { initialProps: { text: 'P2-TTFT-1' }, wrapper }
+    )
+    expect(single.result.current.text).toBe('P2-TTFT-1')
+    single.unmount()
+
+    // Multi-word stream steps without calling flushSync and falls back to saves after 3 slow commits.
+    let renderPenaltyMs = 0
+    let lastLength = 0
+    let nowOffset = 0
+    const baseNow = performance.now.bind(performance)
+    vi.spyOn(performance, 'now').mockImplementation(() => baseNow() + nowOffset)
+    reveals.begun.add('reply-slow')
+    const slow = renderHook(
+      ({ text, revision }) => {
+        const paced = useNativeChatPacedText('reply-slow', text, true, root, revision)
+        if (paced.text.length !== lastLength) {
+          lastLength = paced.text.length
+          nowOffset += renderPenaltyMs
+        }
+        return paced
+      },
+      { initialProps: { text: 'Hello world', revision: 1 }, wrapper }
+    )
+    // First chunk paints on the very next animation frame (~16 ms).
+    act(() => vi.advanceTimersByTime(17))
+    expect(slow.result.current.text).toBe('Hello')
+
+    // Simulate 3 slow (>100 ms) commits so stepCost measured in useLayoutEffect triggers drawsWhole.
+    renderPenaltyMs = 150
+    for (const chunk of [
+      'Hello world alpha ',
+      'Hello world alpha beta ',
+      'Hello world alpha beta gamma '
+    ]) {
+      slow.rerender({ text: chunk, revision: 1 })
+      act(() => vi.advanceTimersByTime(700))
+    }
+    const atFallback = slow.result.current.text
+    // Once in drawsWhole mode, further live text at the same revision waits for the next save.
+    slow.rerender({
+      text: 'Hello world alpha beta gamma unsaved-tail',
+      revision: 1
+    })
+    act(() => vi.advanceTimersByTime(1000))
+    expect(slow.result.current.text).toBe(atFallback)
+    expect(flushSyncSpy).not.toHaveBeenCalled()
+    slow.unmount()
+  } finally {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  }
 })
