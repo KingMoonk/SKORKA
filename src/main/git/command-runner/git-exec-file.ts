@@ -1,3 +1,4 @@
+import { invalidateWindowsPathExecutableCache } from '@orca/process-host/windows-path-executable'
 import { isWslUncPath } from '../../../shared/file-access/wsl-paths'
 import { withGitSpan } from '../../observability/instrumentation'
 import {
@@ -16,7 +17,8 @@ import {
   isQuietGitControlFlowExit,
   disableDirectWslGitAfterSuccessfulFallback,
   invalidateMissingDirectWslGit,
-  resolveGitCommand
+  isStaleHostGitBinaryError,
+  resolveGitCommandAsync
 } from './host-routing/git-command-resolution'
 import { prepareWindowsHostGitEnvironment } from './host-routing/windows-host-git-environment'
 import { buildNetworkSshPolicyEnv } from './git-environment/git-ssh-policy-env'
@@ -76,7 +78,8 @@ async function gitExecFileAsyncUnlocked(
           : options
       const hostPathBeforeEnvReady =
         process.platform === 'win32' ? (process.env.Path ?? process.env.PATH) : undefined
-      let resolved = resolveGitCommand(args, effectiveOptions, false, true)
+      // Async lookup: sync statSync(git.exe) on this path blocked the Windows main thread.
+      let resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
       const environmentReady = prepareWindowsHostGitEnvironment(
         resolved,
         effectiveOptions.env,
@@ -92,7 +95,7 @@ async function gitExecFileAsyncUnlocked(
           effectiveOptions = { ...effectiveOptions, env }
         }
         if (envChanged || hostPathChanged) {
-          resolved = resolveGitCommand(args, effectiveOptions, false, true)
+          resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
         }
       }
       const isNetworkCommand =
@@ -140,6 +143,7 @@ async function gitExecFileAsyncUnlocked(
       const holdsNoFence = readOnly || args[findGitSubcommandIndex(args)] === 'ls-remote'
       // Set once a child's worker is lost: its permit is back in the pool, so nothing may replay on it.
       let workerLost = false
+      let gitPathRetried = false
       const capture = (
         command: ResolvedCommand
       ): Promise<{ stdout: string | Buffer; stderr: string | Buffer }> => {
@@ -216,14 +220,28 @@ async function gitExecFileAsyncUnlocked(
             if (options.canStart?.() === false || (await options.beforeStart?.()) === false) {
               throw createAbortError()
             }
-            const fallback = resolveGitCommand(args, effectiveOptions, true, true)
+            const fallback = await resolveGitCommandAsync(args, effectiveOptions, true, true)
             result = await capture(fallback)
             // Why: matching failures can be normal Git control flow; only a successful login retry proves the direct environment was insufficient.
             disableDirectWslGitAfterSuccessfulFallback(wasMissing, resolved)
-            const { stdout, stderr } = result
             return {
-              stdout: readCapturedGitString(stdout as string, fallback),
-              stderr: stderr as string
+              stdout: readCapturedGitString(result.stdout as string, fallback),
+              stderr: result.stderr as string
+            }
+          }
+          if (isStaleHostGitBinaryError(error, resolved, gitPathRetried, options.signal)) {
+            // Cached git.exe is gone; drop it and resolve once more before failing the spawn.
+            gitPathRetried = true
+            invalidateWindowsPathExecutableCache('git')
+            await terminationState.current
+            if (options.canStart?.() === false || (await options.beforeStart?.()) === false) {
+              throw createAbortError()
+            }
+            resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
+            result = await capture(resolved)
+            return {
+              stdout: readCapturedGitString(result.stdout as string, resolved),
+              stderr: result.stderr as string
             }
           }
           if (options.useConfiguredSshCommandForNetwork && error && typeof error === 'object') {
@@ -231,10 +249,9 @@ async function gitExecFileAsyncUnlocked(
           }
           throw error
         }
-        const { stdout, stderr } = result
         return {
-          stdout: readCapturedGitString(stdout as string, resolved),
-          stderr: stderr as string
+          stdout: readCapturedGitString(result.stdout as string, resolved),
+          stderr: result.stderr as string
         }
       }
       try {

@@ -1,5 +1,8 @@
-import { resolveWindowsPathExecutable } from '@orca/process-host/windows-path-executable'
-import { wslDistroForCommand } from '../../../../shared/file-access/wsl-paths'
+import {
+  resolveWindowsPathExecutable,
+  resolveWindowsPathExecutableAsync
+} from '@orca/process-host/windows-path-executable'
+import { isWslUncPath, wslDistroForCommand } from '../../../../shared/file-access/wsl-paths'
 
 import { waitForPromiseWithSignal } from '../../../../shared/concurrency/abort-signal-reason'
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
@@ -21,6 +24,7 @@ import {
   type ResolvedCommand
 } from './wsl-command-resolution'
 import type { GitExecOptions } from '../git-exec-options'
+import { isMissingCommandBinaryError } from '../process-capture/exec-error'
 
 function spawnGitArgs(args: string[], options: GitExecOptions): string[] {
   return options.timeout !== undefined || options.signal !== undefined
@@ -66,6 +70,74 @@ export function resolveGitCommand(
     void getWslGitReadEnvironment(distro)
   }
   return resolveGitCommandWithoutProbe(args, options, captureLoginShellOutput)
+}
+
+function resolvesHostWindowsGit(options: GitExecOptions): boolean {
+  return (
+    process.platform === 'win32' &&
+    !options.wslDistro &&
+    !(options.cwd !== undefined && options.cwd.length > 0 && isWslUncPath(options.cwd))
+  )
+}
+
+/** Same routing as resolveGitCommand, but host git.exe lookup never statSyncs on the main thread. */
+export async function resolveGitCommandAsync(
+  args: string[],
+  options: GitExecOptions,
+  forceLoginShell = false,
+  captureLoginShellOutput = false
+): Promise<ResolvedCommand> {
+  if (process.platform !== 'win32') {
+    return resolveGitCommand(args, options, forceLoginShell, captureLoginShellOutput)
+  }
+  if (usesHostGitForWslLinkedWorktree(options.cwd, options.wslDistro)) {
+    return {
+      binary: await resolveWindowsPathExecutableAsync('git', options.env),
+      args: spawnGitArgs(args, options),
+      cwd: options.cwd,
+      wsl: null,
+      wslMode: null
+    }
+  }
+  const distro = directWslGitReadDistro(args, options, forceLoginShell)
+  if (distro) {
+    const environment = peekWslGitReadEnvironment(distro)
+    if (environment) {
+      return resolveCommand('git', wslGitArgs(args, options), options.cwd, distro, {
+        wslGitReadEnvironment: environment,
+        env: options.env,
+        terminationBarrier: Boolean(options.terminationBarrier)
+      })
+    }
+    void getWslGitReadEnvironment(distro)
+  }
+  if (resolvesHostWindowsGit(options)) {
+    return {
+      binary: await resolveWindowsPathExecutableAsync('git', options.env),
+      command: 'git',
+      args: wslGitArgs(args, options),
+      cwd: options.cwd,
+      wsl: null,
+      wslMode: null
+    }
+  }
+  return resolveGitCommandWithoutProbe(args, options, captureLoginShellOutput)
+}
+
+/** A host git.exe spawn ENOENT is a stale PATH hit; WSL failures and aborts are not. */
+export function isStaleHostGitBinaryError(
+  error: unknown,
+  resolved: ResolvedCommand,
+  alreadyRetried: boolean,
+  signal: AbortSignal | undefined
+): boolean {
+  return (
+    !alreadyRetried &&
+    process.platform === 'win32' &&
+    resolved.wsl === null &&
+    isMissingCommandBinaryError(error) &&
+    !signal?.aborted
+  )
 }
 
 /** Infer the direct-read distro from overrides or UNC cwd so plain reads can bypass login rc output. */
