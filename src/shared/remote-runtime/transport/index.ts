@@ -1,0 +1,61 @@
+export type {
+  PeerAttachmentByteRange,
+  PeerAttachmentCancellation,
+  PeerAttachmentChunk,
+  PeerAttachmentDownloadRequest,
+  PeerAttachmentDownloadResult,
+  PeerAttachmentDownloadStream,
+  PeerAttachmentKind,
+  PeerAttachmentRangeReadRequest,
+  PeerAttachmentRangeReadResult,
+  PeerAttachmentTransferClient,
+  PeerAttachmentTransferDescriptor,
+  PeerAttachmentTransferProgress,
+  PeerAttachmentUploadRequest,
+  PeerAttachmentUploadResult,
+  RemoteTransportKind,
+  RemoteTransportProvider,
+  TailnetAdmissionIdentity,
+  TailnetPeerIdentity,
+  TailnetSelfIdentity
+} from './remote-transport-contract'
+
+export {
+  canResumeRemoteReconnects,
+  createInitialRemoteTransportStatus,
+  deriveRecoverableAction,
+  deriveTransportDegradationMode,
+  isLocalSessionUnaffected,
+  isTailnetHardDown,
+  isTransportHealthy,
+  reduceRemoteTransportStatus,
+  shouldPauseRemoteReconnects,
+  type RemoteTransportRecoverableAction,
+  type RemoteTransportStatus,
+  type RemoteTransportStatusEvent,
+  type TailnetHealthState,
+  type TransportDegradationMode,
+  type TransportDegradationOptions
+} from './remote-transport-status'
+
+export {
+  TAILNET_CGNAT_CIDR,
+  TAILNET_IPV6_ULA_CIDR,
+  TAILNET_MAGIC_DNS_SUFFIX,
+  extractTailnetAddressFromEndpoint,
+  isTailnetAddress,
+  isTailnetIp,
+  isTailnetIpv4,
+  isTailnetIpv6,
+  isTailnetMagicDnsName,
+  matchMagicDnsName,
+  normalizeMagicDnsName,
+  normalizeTailnetIp,
+  parseCgnatIpv4,
+  parseIpv4Octets,
+  parseTailnetAddress,
+  parseTailnetIpv6,
+  tailnetAddressesEqual,
+  unwrapIpv4MappedIpv6,
+  type TailnetAddressMatch
+} from './tailnet-address-match'
