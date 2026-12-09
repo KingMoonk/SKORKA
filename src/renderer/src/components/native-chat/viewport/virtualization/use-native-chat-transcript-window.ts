@@ -9,7 +9,11 @@ import {
   type NativeChatRowTypography,
   DEFAULT_ROW_TYPOGRAPHY
 } from './native-chat-row-height-estimate'
-import { nativeChatPinnedRowIndexes, nativeChatTranscriptRange } from './native-chat-pinned-rows'
+import {
+  nativeChatPinnedRowIndexes,
+  useMarkShrunkBottomClamp,
+  useNativeChatRangeExtractor
+} from './native-chat-pinned-rows'
 import { useNativeChatRowMeasure } from './use-native-chat-row-measure'
 import { useNativeChatRestoreFindAnchor } from '../find/NativeChatFindLayoutAnchor'
 import type { NativeChatTranscriptSlot } from '../../conversation/slots/native-chat-transcript-slots'
@@ -78,12 +82,7 @@ export function useNativeChatTranscriptWindow({
     [slots]
   )
   const getItemKey = useCallback((index: number) => itemKeys[index] ?? index, [itemKeys])
-  // Pinned-set identity must invalidate cached mounted indexes so reveals mount their row; measurement memoization stays separate.
-  const rangeExtractor = useCallback(
-    (range: { startIndex: number; endIndex: number; overscan: number; count: number }) =>
-      nativeChatTranscriptRange(range, pinned),
-    [pinned]
-  )
+  const { rangeExtractor, virtualizerRef } = useNativeChatRangeExtractor(pinned)
 
   const scaledGapPx = NATIVE_CHAT_ROW_GAP_PX * typography.spacingScale
   const [jumpDrawnAboveState, setJumpDrawnAboveState] = useState<{
@@ -135,8 +134,9 @@ export function useNativeChatTranscriptWindow({
   syncVirtualizerKeptRowSizesOnSwap(virtualizer, transcriptKey, kept)
   const virtualItems = virtualizer.getVirtualItems()
   useLayoutEffect(() => {
+    virtualizerRef.current = virtualizer
     virtualizerScrollOffset.current = () => virtualizer.scrollOffset
-  }, [virtualizer])
+  }, [virtualizer, virtualizerRef])
   useNativeChatKeptRowSizesEffects({
     kept,
     keepRows,
@@ -301,15 +301,16 @@ export function useNativeChatTranscriptWindow({
     restoreScrollOffset
   })
 
-  const takePendingApplicationGeometry = useCallback((): ScrollGeometry | null => {
-    const geometry = pendingApplicationGeometryRef.current
-    pendingApplicationGeometryRef.current = null
-    return geometry
-  }, [])
+  const { totalSize, takePendingApplicationGeometry } = useMarkShrunkBottomClamp(
+    scrollRef,
+    virtualizer.getTotalSize(),
+    programmaticScrollMarks,
+    pendingApplicationGeometryRef
+  )
 
   return {
     virtualItems,
-    totalSize: virtualizer.getTotalSize(),
+    totalSize,
     scrollMargin,
     sizerRef,
     measureRow: useNativeChatRowMeasure(virtualizer, isVisible),

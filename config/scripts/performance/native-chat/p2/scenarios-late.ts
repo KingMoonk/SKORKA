@@ -2,6 +2,7 @@ import {
   openChatTab,
   send,
   waitForControls,
+  waitForDurable,
   waitForIdle,
   waitForWorking
 } from '../native-chat-4a-session'
@@ -88,6 +89,7 @@ export async function runMemory(h: Harness): Promise<ScenarioResult> {
       sessionId,
       directive({ op: 'stream-1mb-soak', tag, bytes: 1_048_576 })
     )
+    await waitForDurable(h.page, sessionId, `P2-END-${tag}`, 180_000)
     await waitForIdle(h.page, sessionId, 180_000)
     await sleep(2_000)
     await collectGarbage(h)

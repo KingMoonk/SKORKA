@@ -14,27 +14,37 @@ export async function installP2Probe(page: Page): Promise<void> {
       cls: 0,
       receipts: new Map(),
       paints: new Map(),
+      paintEpochs: new Map(),
       watchReceipt: new Set(),
       recordingFrames: false,
+      recordingFramesSince: 0,
       recordingKeys: false,
       skipFrame: false,
       snaps: 0,
+      snapDetails: [],
       lastTop: null,
+      lastScrollHeight: null,
       wheelDir: 0,
+      activeScroller: null,
       scrollTops: [],
       subscribeHits: 0,
       wrapNote: 'unset',
       lastMethod: '',
       noteIpc: () => undefined,
-      arm: () => undefined
+      arm: () => undefined,
+      setWheelDir: () => undefined
     }
     window.__p2 = probe
     const scroller = (): HTMLElement | null => {
+      if (probe.activeScroller?.isConnected) {
+        return probe.activeScroller
+      }
       const root = [...document.querySelectorAll('[data-native-chat-root="true"]')].find((entry) =>
         entry.checkVisibility()
       )
       const node = root?.querySelector('[data-native-chat-scroll]')
-      return node instanceof HTMLElement ? node : null
+      probe.activeScroller = node instanceof HTMLElement ? node : null
+      return probe.activeScroller
     }
     document.addEventListener(
       'keydown',
@@ -43,10 +53,9 @@ export async function installP2Probe(page: Page): Promise<void> {
           return
         }
         const t0 = event.timeStamp
+        // Single rAF after synchronous keydown/input DOM commit avoids adding a full extra display frame.
         requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            probe.keyLatencies.push(performance.now() - t0)
-          })
+          probe.keyLatencies.push(performance.now() - t0)
         })
       },
       true
@@ -58,8 +67,18 @@ export async function installP2Probe(page: Page): Promise<void> {
             return
           }
           for (const entry of list.getEntries()) {
-            if (entry.duration > 50) {
-              probe.longTasks.push(entry.duration)
+            if (entry.startTime < probe.recordingFramesSince) {
+              continue
+            }
+            // LoAF duration includes hidden-renderer idle vsync wait; blockingDuration isolates actual >50ms main-thread work.
+            const blocking =
+              type === 'long-animation-frame' &&
+              'blockingDuration' in entry &&
+              typeof entry.blockingDuration === 'number'
+                ? entry.blockingDuration
+                : entry.duration - 50
+            if (blocking > 0) {
+              probe.longTasks.push(type === 'long-animation-frame' ? 50 + blocking : entry.duration)
             }
           }
         })
@@ -88,6 +107,59 @@ export async function installP2Probe(page: Page): Promise<void> {
     } catch {
       // Some Electron builds omit layout-shift; CLS stays 0.
     }
+    // Observe scroll events passively instead of reading scrollTop/scrollHeight in rAF, avoiding forced Blink layouts on 144 Hz frames.
+    const onScrollSnapCheck = (): void => {
+      if (!probe.recordingFrames || probe.wheelDir === 0) {
+        return
+      }
+      const element = probe.activeScroller
+      if (!element?.isConnected) {
+        return
+      }
+      const top = element.scrollTop
+      const height = element.scrollHeight
+      if (probe.lastTop !== null && probe.lastScrollHeight !== null) {
+        const deltaTop = top - probe.lastTop
+        const deltaHeight = height - probe.lastScrollHeight
+        // Ignore scroll anchoring when prepended history or above-viewport growth shifts scrollHeight and scrollTop together.
+        const upwardTolerance = Math.max(80, Math.max(0, deltaHeight) * 0.05)
+        const downwardTolerance = Math.max(80, Math.max(0, -deltaHeight) * 0.05)
+        const upwardSnap =
+          probe.wheelDir < 0 && deltaTop - Math.max(0, deltaHeight) > upwardTolerance
+        const downwardSnap =
+          probe.wheelDir > 0 && deltaTop - Math.min(0, deltaHeight) < -downwardTolerance
+        if (upwardSnap || downwardSnap) {
+          probe.snaps += 1
+          if (probe.snapDetails.length < 20) {
+            probe.snapDetails.push(
+              `dir=${probe.wheelDir} top=${Math.round(probe.lastTop)}->${Math.round(top)} (d=${Math.round(deltaTop)}) h=${Math.round(probe.lastScrollHeight)}->${Math.round(height)} (dh=${Math.round(deltaHeight)})`
+            )
+          }
+        }
+      }
+      probe.lastTop = top
+      probe.lastScrollHeight = height
+      if (probe.scrollTops.length < 4000) {
+        probe.scrollTops.push(top)
+      }
+    }
+    probe.setWheelDir = (dir: number): void => {
+      if (probe.activeScroller) {
+        probe.activeScroller.removeEventListener('scroll', onScrollSnapCheck)
+      }
+      probe.wheelDir = dir
+      probe.lastTop = null
+      probe.lastScrollHeight = null
+      probe.activeScroller = null
+      if (dir !== 0) {
+        const element = scroller()
+        if (element) {
+          probe.lastTop = element.scrollTop
+          probe.lastScrollHeight = element.scrollHeight
+          element.addEventListener('scroll', onScrollSnapCheck, { passive: true })
+        }
+      }
+    }
     let previous = performance.now()
     let armed = false
     const tick = (now: number): void => {
@@ -102,19 +174,6 @@ export async function installP2Probe(page: Page): Promise<void> {
         return
       }
       probe.frames.push(now - previous)
-      const top = scroller()?.scrollTop
-      if (typeof top === 'number') {
-        if (probe.lastTop !== null && probe.wheelDir !== 0) {
-          const delta = top - probe.lastTop
-          if ((probe.wheelDir < 0 && delta > 80) || (probe.wheelDir > 0 && delta < -80)) {
-            probe.snaps += 1
-          }
-        }
-        probe.lastTop = top
-        if (probe.scrollTops.length < 4000) {
-          probe.scrollTops.push(top)
-        }
-      }
       previous = now
       if (probe.recordingFrames) {
         requestAnimationFrame(tick)
@@ -139,7 +198,9 @@ export async function installP2Probe(page: Page): Promise<void> {
       const seen = (): boolean => (document.body.textContent ?? '').includes(marker)
       const stamp = (): void => {
         if (!probe.paints.has(marker)) {
-          probe.paints.set(marker, performance.now())
+          const paintedAt = performance.now()
+          probe.paints.set(marker, paintedAt)
+          probe.paintEpochs.set(marker, performance.timeOrigin + paintedAt)
         }
       }
       if (seen()) {

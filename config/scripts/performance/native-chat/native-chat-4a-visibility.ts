@@ -23,6 +23,7 @@ export async function installVisibilityProbe(page: Page): Promise<void> {
       return
     }
     let visible: Element | undefined
+    let composer: Element | null = null
     let scheduled = false
     const pending = new Map<string, Element>()
     const enabledAt = new WeakMap<Element, number>()
@@ -68,12 +69,16 @@ export async function installVisibilityProbe(page: Page): Promise<void> {
         }
       }
     }
-    const refresh = (): void => {
-      const root = [...document.querySelectorAll('[data-native-chat-root="true"]')].find((entry) =>
-        entry.checkVisibility()
-      )
+    const refresh = (recheckVisible = true): void => {
+      const root =
+        recheckVisible || !visible?.isConnected
+          ? [...document.querySelectorAll('[data-native-chat-root="true"]')].find((entry) =>
+              entry.checkVisibility()
+            )
+          : visible
       if (root !== visible) {
         visible = root
+        composer = null
         if (root) {
           enabledAt.delete(root)
         }
@@ -92,7 +97,9 @@ export async function installVisibilityProbe(page: Page): Promise<void> {
         requestAnimationFrame(() => {
           scheduled = false
           const now = performance.now()
-          const composer = visible?.querySelector('[role="textbox"]')
+          if (visible && (!composer || !composer.isConnected || !visible.contains(composer))) {
+            composer = visible.querySelector('[role="textbox"]')
+          }
           const enabled =
             composer instanceof HTMLElement &&
             composer.isContentEditable &&
@@ -134,10 +141,44 @@ export async function installVisibilityProbe(page: Page): Promise<void> {
         enabledAt.delete(visible)
       }
       visible = undefined
-      refresh()
+      composer = null
+      refresh(true)
+    }
+    const touchesRootVisibility = (changes: MutationRecord[]): boolean => {
+      for (const change of changes) {
+        if (change.type === 'attributes') {
+          const target = change.target
+          if (
+            target instanceof Element &&
+            (target.matches('[data-native-chat-root="true"]') ||
+              (visible !== undefined && target !== visible && target.contains(visible)))
+          ) {
+            return true
+          }
+        } else if (change.type === 'childList') {
+          if (visible !== undefined && visible.contains(change.target)) {
+            continue
+          }
+          for (const node of change.addedNodes) {
+            if (node instanceof Element && node.matches('[data-native-chat-root="true"]')) {
+              return true
+            }
+          }
+          for (const node of change.removedNodes) {
+            if (node instanceof Element && node.matches('[data-native-chat-root="true"]')) {
+              return true
+            }
+          }
+        }
+      }
+      return false
     }
     new MutationObserver((changes) => {
-      refresh()
+      // Avoid forcing style/layout via checkVisibility() on every text/scroll mutation when the active chat root did not change.
+      const rootMayHaveChanged = !visible?.isConnected || touchesRootVisibility(changes)
+      if (rootMayHaveChanged || state.watch.size > 0) {
+        refresh(rootMayHaveChanged)
+      }
       let transcriptChanged = false
       for (const change of changes) {
         if (visible?.contains(change.target)) {
@@ -146,14 +187,16 @@ export async function installVisibilityProbe(page: Page): Promise<void> {
           if (!parent?.closest('[role="textbox"]')) {
             transcriptChanged = true
           }
-          if (change.type === 'characterData') {
-            inspect(change.target)
-          }
-          for (const node of change.addedNodes) {
-            if (node instanceof Element && node.matches('[data-native-chat-root="true"]')) {
-              continue
+          if (state.watch.size > 0) {
+            if (change.type === 'characterData') {
+              inspect(change.target)
             }
-            inspect(node)
+            for (const node of change.addedNodes) {
+              if (node instanceof Element && node.matches('[data-native-chat-root="true"]')) {
+                continue
+              }
+              inspect(node)
+            }
           }
         }
       }

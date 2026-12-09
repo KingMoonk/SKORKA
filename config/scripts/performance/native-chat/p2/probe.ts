@@ -10,19 +10,25 @@ export type P2Probe = {
   cls: number
   receipts: Map<string, number>
   paints: Map<string, number>
+  paintEpochs: Map<string, number>
   watchReceipt: Set<string>
   recordingFrames: boolean
+  recordingFramesSince: number
   recordingKeys: boolean
   skipFrame: boolean
   snaps: number
+  snapDetails: string[]
   lastTop: number | null
+  lastScrollHeight: number | null
   wheelDir: number
+  activeScroller: HTMLElement | null
   scrollTops: number[]
   subscribeHits: number
   wrapNote: string
   lastMethod: string
   noteIpc: (text: string) => void
   arm: () => void
+  setWheelDir: (dir: number) => void
 }
 
 declare global {
@@ -43,7 +49,10 @@ type ProbeDump = {
   cls: number
   receipts: Record<string, number>
   paints: Record<string, number>
+  paintEpochs: Record<string, number>
+  timeOrigin: number
   snaps: number
+  snapDetails: string[]
   subscribeHits: number
   wrapNote: string
   lastMethod: string
@@ -76,13 +85,17 @@ export async function setRecording(
       if (kind === 'frames') {
         probe.recordingFrames = enabled
         if (enabled) {
+          probe.recordingFramesSince = performance.now()
           probe.frames = []
           probe.longTasks = []
           probe.snaps = 0
-          probe.lastTop = null
+          probe.snapDetails = []
+          probe.setWheelDir(0)
           probe.scrollTops = []
           probe.skipFrame = true
           probe.arm()
+        } else {
+          probe.setWheelDir(0)
         }
         return
       }
@@ -104,6 +117,7 @@ export async function watchReceipt(page: Page, marker: string): Promise<void> {
     probe.watchReceipt.add(marker)
     probe.receipts.delete(marker)
     probe.paints.delete(marker)
+    probe.paintEpochs.delete(marker)
     const watch = window.__p2Watch
     if (typeof watch === 'function') {
       watch(marker)
@@ -117,8 +131,7 @@ export async function setWheelDir(page: Page, deltaY: number): Promise<void> {
     if (!probe) {
       throw new Error('p2 probe is not installed')
     }
-    probe.wheelDir = dir
-    probe.lastTop = null
+    probe.setWheelDir(dir)
   }, deltaY)
 }
 
@@ -135,7 +148,10 @@ export async function readProbe(page: Page): Promise<ProbeDump> {
       cls: probe.cls,
       receipts: Object.fromEntries(probe.receipts),
       paints: Object.fromEntries(probe.paints),
+      paintEpochs: Object.fromEntries(probe.paintEpochs),
+      timeOrigin: performance.timeOrigin,
       snaps: probe.snaps,
+      snapDetails: probe.snapDetails.slice(),
       subscribeHits: probe.subscribeHits,
       wrapNote: probe.wrapNote,
       lastMethod: probe.lastMethod
@@ -146,6 +162,7 @@ export async function readProbe(page: Page): Promise<ProbeDump> {
   }
   const receiptTimes: Record<string, number> = {}
   const paintTimes: Record<string, number> = {}
+  const paintEpochTimes: Record<string, number> = {}
   if (isRecord(dump.receipts)) {
     for (const [key, value] of Object.entries(dump.receipts)) {
       if (typeof value === 'number') {
@@ -160,6 +177,13 @@ export async function readProbe(page: Page): Promise<ProbeDump> {
       }
     }
   }
+  if (isRecord(dump.paintEpochs)) {
+    for (const [key, value] of Object.entries(dump.paintEpochs)) {
+      if (typeof value === 'number') {
+        paintEpochTimes[key] = value
+      }
+    }
+  }
   return {
     keyLatencies: numbers(dump.keyLatencies),
     frames: numbers(dump.frames).filter((value) => value > 0 && value < 10_000),
@@ -167,7 +191,12 @@ export async function readProbe(page: Page): Promise<ProbeDump> {
     cls: typeof dump.cls === 'number' ? dump.cls : 0,
     receipts: receiptTimes,
     paints: paintTimes,
+    paintEpochs: paintEpochTimes,
+    timeOrigin: typeof dump.timeOrigin === 'number' ? dump.timeOrigin : 0,
     snaps: typeof dump.snaps === 'number' ? dump.snaps : 0,
+    snapDetails: Array.isArray(dump.snapDetails)
+      ? dump.snapDetails.filter((entry): entry is string => typeof entry === 'string')
+      : [],
     subscribeHits: typeof dump.subscribeHits === 'number' ? dump.subscribeHits : 0,
     wrapNote: typeof dump.wrapNote === 'string' ? dump.wrapNote : '',
     lastMethod: typeof dump.lastMethod === 'string' ? dump.lastMethod : ''

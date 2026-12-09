@@ -24,7 +24,8 @@ const { values } = parseArgs({
   options: {
     mode: { type: 'string', default: 'ci' },
     out: { type: 'string' },
-    'baseline-only': { type: 'boolean', default: false }
+    'baseline-only': { type: 'boolean', default: false },
+    profile: { type: 'boolean', default: false }
   }
 })
 
@@ -39,11 +40,13 @@ const log = (line: string): void => {
 async function runGuarded(
   harness: Harness,
   id: string,
-  fn: () => Promise<ScenarioResult>
+  fn: () => Promise<ScenarioResult>,
+  enableProfiler: boolean
 ): Promise<ScenarioResult> {
   log(`start ${id}`)
   let profiling = false
-  if (!harness.baselineOnly) {
+  // V8's 100us sampling profiler adds GC/frame/memory observer overhead; enable only when --profile is requested.
+  if (enableProfiler && !harness.baselineOnly) {
     try {
       await harness.cdp.send('Profiler.enable')
       await harness.cdp.send('Profiler.start')
@@ -60,11 +63,12 @@ async function runGuarded(
     result = scenarioError(id, error)
   }
   const failed = Boolean(result.error) || result.gates.some((gate) => !gate.pass)
-  if (profiling && failed) {
-    const profile = path.join(harness.outDir, `${id}.cpuprofile`)
+  if (failed && !harness.baselineOnly) {
     const trace = path.join(harness.outDir, `${id}.trace.ndjson`)
     try {
-      await saveCpuProfile(harness.cdp, profile)
+      if (profiling) {
+        await saveCpuProfile(harness.cdp, path.join(harness.outDir, `${id}.cpuprofile`))
+      }
       await copyTraceSlice(harness.userDataDir, trace, fromEpochMs)
     } catch (error) {
       log(`artifact failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -89,6 +93,7 @@ async function main(): Promise<void> {
   process.env.ORCA_EVENT_LOOP_DELAY_PROBE = '1'
   const outDir = path.resolve(values.out)
   const baselineOnly = values['baseline-only']
+  const enableProfiler = values.profile
   const scratch = path.join(outDir, 'scratch')
   const userDataDir = path.join(outDir, 'profile')
   log('seeding repo')
@@ -118,14 +123,32 @@ async function main(): Promise<void> {
         baselineOnly,
         log
       }
-      scenarios.push(await runGuarded(harness, 's2-ttft', () => runTtft(harness)))
-      scenarios.push(await runGuarded(harness, 's1-input-latency', () => runInputLatency(harness)))
+      scenarios.push(await runGuarded(harness, 's2-ttft', () => runTtft(harness), enableProfiler))
       scenarios.push(
-        await runGuarded(harness, 's3-streaming-frames', () => runStreamingFrames(harness))
+        await runGuarded(
+          harness,
+          's1-input-latency',
+          () => runInputLatency(harness),
+          enableProfiler
+        )
       )
-      scenarios.push(await runGuarded(harness, 's5-memory', () => runMemory(harness)))
-      scenarios.push(await runGuarded(harness, 's4-long-thread', () => runLongThread(harness)))
-      scenarios.push(await runGuarded(harness, 's6-contention', () => runContention(harness)))
+      scenarios.push(
+        await runGuarded(
+          harness,
+          's3-streaming-frames',
+          () => runStreamingFrames(harness),
+          enableProfiler
+        )
+      )
+      scenarios.push(
+        await runGuarded(harness, 's5-memory', () => runMemory(harness), enableProfiler)
+      )
+      scenarios.push(
+        await runGuarded(harness, 's4-long-thread', () => runLongThread(harness), enableProfiler)
+      )
+      scenarios.push(
+        await runGuarded(harness, 's6-contention', () => runContention(harness), enableProfiler)
+      )
     } catch (error) {
       scenarios.push(scenarioError('harness', error))
       log(error instanceof Error ? error.message : String(error))

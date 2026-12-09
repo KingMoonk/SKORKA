@@ -17,7 +17,6 @@ import {
 } from '../../../../shared/markdown/comment-markdown-remark-plugins'
 import { remarkChatMath } from '../../../../shared/markdown/chat-markdown-math'
 import { copyChatMathSelection } from './chat-markdown-math-selection'
-import rehypeRaw from 'rehype-raw'
 import rehypeSanitize, { type Options as SanitizeSchema } from 'rehype-sanitize'
 import remend from 'remend'
 import { cn } from '@/lib/class-names'
@@ -35,6 +34,7 @@ import { MARKDOWN_CLOSING_FENCE, remarkMarkdownClosingFence } from './comment-ma
 import { htmlRendersAsText } from '../../../../shared/markdown/comment-markdown-unknown-html-as-text'
 import {
   commentMarkdownRehypePlugins,
+  rehypeRawIfNeeded,
   unknownHtmlAsTextRemarkPlugins
 } from '../../../../shared/markdown/chat-markdown-pipeline'
 import { CommentMarkdownWords } from './CommentMarkdownWords'
@@ -110,7 +110,7 @@ function extensionRehypePlugins(
     attributes.code = [...(attributes.code ?? []), MARKDOWN_CLOSING_FENCE]
   }
   return [
-    rehypeRaw,
+    rehypeRawIfNeeded,
     [rehypeSanitize, { ...commentMarkdownSanitizeSchema, attributes }],
     rehypeTaskCheckboxGap
   ]

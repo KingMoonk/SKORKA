@@ -136,9 +136,15 @@ export async function waitForDurable(
 ) {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    const tail = await history(page, sessionId, 'tail', 3)
-    if (JSON.stringify(tail.page.items).includes(marker)) {
-      return
+    try {
+      const tail = await history(page, sessionId, 'tail', 3)
+      if (JSON.stringify(tail.page.items).includes(marker)) {
+        return
+      }
+    } catch (error) {
+      if (!String(error).includes('journalUnavailable')) {
+        throw error
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, everyMs))
   }

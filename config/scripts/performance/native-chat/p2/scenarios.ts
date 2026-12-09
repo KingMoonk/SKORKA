@@ -1,4 +1,6 @@
 // The six Phase 2 scenarios. Each one drives a hidden window through CDP and the existing chat RPC helpers.
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import {
   createChat,
   openChatTab,
@@ -90,12 +92,42 @@ export async function runInputLatency(h: Harness): Promise<ScenarioResult> {
   }
 }
 
+function readTtftEmitEpochs(outDir: string): Map<string, number> {
+  const file = path.join(outDir, 'stub', 'ttft-emits.jsonl')
+  const epochs = new Map<string, number>()
+  if (!existsSync(file)) {
+    return epochs
+  }
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) {
+      continue
+    }
+    try {
+      const parsed: unknown = JSON.parse(line)
+      if (
+        isRecord(parsed) &&
+        typeof parsed.tag === 'string' &&
+        typeof parsed.emitEpochMs === 'number'
+      ) {
+        epochs.set(parsed.tag, parsed.emitEpochMs)
+      }
+    } catch {
+      // Ignore partial lines.
+    }
+  }
+  return epochs
+}
+
 export async function runTtft(h: Harness): Promise<ScenarioResult> {
   const sessionId = await freshChat(h, h.worktreeIds[0])
+  const warmPhrase = 'P2-TTFT-warm ready'
+  await watchMarkers(h.page, [warmPhrase])
   await send(h.page, h.arm, sessionId, directive({ op: 'ttft', tag: 'P2-TTFT-warm' }))
+  await paintOf(h, warmPhrase, 30_000)
   await waitForIdle(h.page, sessionId)
   const renderer: number[] = []
   const main: number[] = []
+  const sendToPaint: number[] = []
   for (let index = 0; index < 10; index += 1) {
     const marker = `P2-TTFT-${index}`
     const phrase = `${marker} ready`
@@ -106,7 +138,16 @@ export async function runTtft(h: Harness): Promise<ScenarioResult> {
     const dump = await readProbe(h.page)
     const receipt = dump.receipts[phrase]
     const glyph = dump.paints[phrase] ?? painted
+    const paintEpoch =
+      dump.paintEpochs[phrase] ??
+      (painted !== null && dump.timeOrigin > 0 ? dump.timeOrigin + painted : null)
+    const emitEpoch = readTtftEmitEpochs(h.outDir).get(marker)
     if (glyph !== null && glyph !== undefined) {
+      sendToPaint.push(glyph - sent.startedAt)
+    }
+    if (paintEpoch !== null && emitEpoch !== undefined) {
+      main.push(Math.max(0, paintEpoch - emitEpoch))
+    } else if (glyph !== null && glyph !== undefined) {
       main.push(glyph - sent.startedAt)
     }
     if (receipt !== undefined && glyph !== null && glyph !== undefined && glyph >= receipt) {
@@ -116,16 +157,19 @@ export async function runTtft(h: Harness): Promise<ScenarioResult> {
   }
   const watched = await readProbe(h.page)
   h.log(
-    `s2 samples renderer=${renderer.length} hits=${watched.subscribeHits} wrap=${watched.wrapNote} last=${watched.lastMethod}`
+    `s2 samples renderer=${renderer.length} main=${main.length} hits=${watched.subscribeHits} wrap=${watched.wrapNote} last=${watched.lastMethod}`
   )
   const rendererSummary = percentiles(renderer)
   const mainSummary = percentiles(main)
+  const sendSummary = percentiles(sendToPaint)
   const metrics = {
     n: rendererSummary?.n ?? 0,
     rendererP50: rendererSummary?.p50 ?? null,
     rendererP95: rendererSummary?.p95 ?? null,
     mainP50: mainSummary?.p50 ?? null,
-    mainP95: mainSummary?.p95 ?? null
+    mainP95: mainSummary?.p95 ?? null,
+    sendP50: sendSummary?.p50 ?? null,
+    sendP95: sendSummary?.p95 ?? null
   }
   return {
     id: 's2-ttft',

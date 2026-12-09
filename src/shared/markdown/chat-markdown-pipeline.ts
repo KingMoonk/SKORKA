@@ -1,6 +1,8 @@
+import type { Nodes, Root } from 'hast'
 import rehypeRaw from 'rehype-raw'
 import rehypeSanitize from 'rehype-sanitize'
 import type { PluggableList } from 'unified'
+import type { VFile } from 'vfile'
 import {
   commentMarkdownRemarkPlugins,
   doubleTildeStrikethrough
@@ -13,6 +15,19 @@ import {
 import { remarkChatMath } from './chat-markdown-math'
 
 // The one plugin list chat prose renders through, so Find on the host matches what the transcript draws.
+
+function hastHasRawNode(node: Nodes): boolean {
+  if (node.type === 'raw') {
+    return true
+  }
+  return 'children' in node && node.children.some(hastHasRawNode)
+}
+
+/** Skip rehype-raw's parse5 round-trip when a block has no raw HTML nodes (e.g. fenced code blocks). */
+export function rehypeRawIfNeeded(): (tree: Root, file: VFile) => Root {
+  const transform = rehypeRaw()
+  return (tree, file) => (hastHasRawNode(tree) ? transform(tree, file) : tree)
+}
 
 // Escape HTML before remark-breaks so newlines inside it still break.
 export const unknownHtmlAsTextRemarkPlugins = [
@@ -29,6 +44,6 @@ export const chatMarkdownRemarkPlugins = [
 
 // Raw HTML is parsed, then sanitized, before rendering.
 export const commentMarkdownRehypePlugins: PluggableList = [
-  rehypeRaw,
+  rehypeRawIfNeeded,
   [rehypeSanitize, commentMarkdownSanitizeSchema]
 ]

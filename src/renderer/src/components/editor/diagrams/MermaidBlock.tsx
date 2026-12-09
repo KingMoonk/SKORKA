@@ -98,17 +98,25 @@ export default function MermaidBlock({
     !reservedSize && (!renderEnabled || result === null) && pendingContent !== undefined
   const pendingFrameRef = useRef<HTMLDivElement>(null)
   const [pendingHeight, setPendingHeight] = useState(0)
-  // Hold the source box until the SVG is ready so the swap does not collapse, then jump.
-  useLayoutEffect(() => {
+  // Observe the pending source box asynchronously so mounting diagrams never force synchronous reflow.
+  useEffect(() => {
     const frame = pendingFrameRef.current
-    if (!frame) {
+    if (!showsPendingContent || !frame || typeof ResizeObserver === 'undefined') {
       return
     }
-    const height = frame.getBoundingClientRect().height
-    if (height > 0 && height !== pendingHeight) {
-      setPendingHeight(height)
-    }
-  }, [content, pendingHeight, showsPendingContent])
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0]
+      if (!entry) {
+        return
+      }
+      const height = entry.borderBoxSize?.[0]?.blockSize ?? entry.contentRect.height
+      if (height > 0) {
+        setPendingHeight((previous) => (previous === height ? previous : height))
+      }
+    })
+    observer.observe(frame)
+    return () => observer.disconnect()
+  }, [content, showsPendingContent])
   const view = reservedSize
     ? 'placeholder'
     : showsPendingContent || result === null

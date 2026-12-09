@@ -4,9 +4,11 @@ const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { performance } = require('node:perf_hooks')
 
 const DIRECTIVE = /\[\[p2 (\{[^\]]*\})\]\]/
 const [launchLog, ...args] = process.argv.slice(2)
+const ttftEmitLog = path.join(path.dirname(launchLog), 'ttft-emits.jsonl')
 
 fs.appendFileSync(launchLog, `${JSON.stringify({ pid: process.pid, args })}\n`)
 
@@ -91,7 +93,7 @@ function framed(type, message, extra = {}) {
 }
 
 const assistant = (content, extra) =>
-  framed('assistant', { id: randomUUID(), role: 'assistant', model: 'claude-fake', content }, extra)
+  framed('assistant', { id: randomUUID(), role: 'assistant', model: 'default', content }, extra)
 
 const streamEvent = (event) =>
   write({
@@ -207,7 +209,7 @@ async function writeFileTool(filePath, lines) {
   })
 }
 
-async function streamParts(signal, parts) {
+async function streamParts(signal, parts, ttftTag = null) {
   const messageId = randomUUID()
   const kept = []
   await streamEvent({
@@ -216,7 +218,7 @@ async function streamParts(signal, parts) {
       id: messageId,
       type: 'message',
       role: 'assistant',
-      model: 'claude-fake',
+      model: 'default',
       content: []
     }
   })
@@ -225,11 +227,15 @@ async function streamParts(signal, parts) {
     index: 0,
     content_block: { type: 'text', text: '' }
   })
+  let ttftEmitEpochMs = null
   for (const part of parts) {
     const size = part.chunk
     for (let offset = 0; offset < part.text.length && !signal.aborted; offset += size) {
       const slice = part.text.slice(offset, offset + size)
       kept.push(slice)
+      if (ttftTag && ttftEmitEpochMs === null) {
+        ttftEmitEpochMs = performance.timeOrigin + performance.now()
+      }
       await streamEvent({
         type: 'content_block_delta',
         index: 0,
@@ -247,11 +253,17 @@ async function streamParts(signal, parts) {
   await framed('assistant', {
     id: messageId,
     role: 'assistant',
-    model: 'claude-fake',
+    model: 'default',
     content: [{ type: 'text', text }]
   })
   await streamEvent({ type: 'content_block_stop', index: 0 })
   await streamEvent({ type: 'message_stop' })
+  if (ttftTag && ttftEmitEpochMs !== null) {
+    fs.appendFileSync(
+      ttftEmitLog,
+      `${JSON.stringify({ tag: ttftTag, emitEpochMs: ttftEmitEpochMs })}\n`
+    )
+  }
 }
 
 async function historyTurn(op, signal) {
@@ -279,14 +291,14 @@ async function historyTurn(op, signal) {
 async function runOp(op, signal) {
   const tag = String(op.tag ?? 'turn')
   if (op.op === 'ttft') {
-    await streamParts(signal, [{ text: `${tag} ready\n`, chunk: 64, intervalMs: 0 }])
+    await streamParts(signal, [{ text: `${tag} ready\n`, chunk: 64, intervalMs: 0 }], tag)
     return
   }
   if (op.op === 'stream-realistic') {
     const fenceBytes = Number(op.fenceBytes ?? 131072)
     await streamParts(signal, [
       { text: `P2-STREAM-${tag}\n\n${proseBlock(10_000, tag)}`, chunk: 24, intervalMs: 25 },
-      { text: `\`\`\`ts\n${fenceSource(fenceBytes)}`, chunk: 80, intervalMs: 16 },
+      { text: `\n\n\`\`\`ts\n${fenceSource(fenceBytes)}`, chunk: 80, intervalMs: 16 },
       {
         text: `\n\`\`\`\n\n${MERMAID}\nP2-END-${tag}\n`,
         chunk: 80,
@@ -435,11 +447,13 @@ process.stdin.on('data', (chunk) => {
           subtype: 'init',
           session_id: sessionId,
           uuid: randomUUID(),
-          model: 'claude-fake',
+          model: 'default',
           cwd: process.cwd(),
           tools: [],
           mcp_servers: [],
-          permissionMode: 'default',
+          permissionMode: args.includes('--dangerously-skip-permissions')
+            ? 'bypassPermissions'
+            : 'default',
           slash_commands: [],
           apiKeySource: 'none',
           output_style: 'default'

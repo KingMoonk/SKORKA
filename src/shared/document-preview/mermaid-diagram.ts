@@ -157,21 +157,48 @@ export function createMermaidRendererStore(
     }
   }
 
+  // Cache sanitized SVGs by source so virtualized rows scrolling back into view skip Pele + DOMPurify.
+  const RENDER_SENTINEL_ID = '__orca_mermaid_sentinel_id__'
+  const SAFE_ID_PREFIX = /^[\w-]+$/
+  const svgCache = new BoundedMap<string, DrawnSvg>({
+    maxEntries: 64,
+    maxBytes: 4 * 1024 * 1024,
+    sizeOf: (entry, key) => 64 + 2 * (key.length + entry.svg.length)
+  })
+
   const renderer =
     ({ pele: core, purify }: Engine, math: MathResolver | null): MermaidRenderer =>
     (source, idPrefix) => {
+      const cacheable = SAFE_ID_PREFIX.test(idPrefix) && !source.includes(RENDER_SENTINEL_ID)
+      const cacheKey = cacheable ? `${math ? '1' : '0'}:${source}` : null
+      if (cacheKey) {
+        const cached = svgCache.get(cacheKey)
+        if (cached) {
+          return {
+            svg: cached.svg.replaceAll(RENDER_SENTINEL_ID, idPrefix),
+            width: cached.width,
+            height: cached.height
+          }
+        }
+      }
       // Pele caches label widths per font forever and a diagram can set any size; forget them now and then.
       draws += 1
       if (draws % 500 === 0) {
         core.forgetTextWidths()
       }
+      const renderPrefix = cacheKey ? RENDER_SENTINEL_ID : idPrefix
       const { svg, width, height } = core.render(source, {
         ...RENDER_OPTIONS,
-        idPrefix,
+        idPrefix: renderPrefix,
         ...(math ? { math } : {})
       })
       // Pele escapes labels and filters links; sanitize anyway as defence in depth.
-      return { svg: purify.sanitize(svg, MERMAID_SVG_SANITIZE_CONFIG), width, height }
+      const sanitized = purify.sanitize(svg, MERMAID_SVG_SANITIZE_CONFIG)
+      if (cacheKey) {
+        svgCache.set(cacheKey, { svg: sanitized, width, height })
+        return { svg: sanitized.replaceAll(RENDER_SENTINEL_ID, idPrefix), width, height }
+      }
+      return { svg: sanitized, width, height }
     }
 
   return {

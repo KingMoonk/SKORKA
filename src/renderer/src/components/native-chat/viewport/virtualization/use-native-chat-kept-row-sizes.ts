@@ -89,7 +89,12 @@ export function measureNativeChatRowElement(
   entry: ResizeObserverEntry | undefined,
   instance: VirtualizerHandle
 ): number {
-  const key = instance.options.getItemKey(instance.indexFromElement(element))
+  const index = instance.indexFromElement(element)
+  const key = instance.options.getItemKey(index)
+  if (entry === undefined && instance.isScrolling && typeof ResizeObserver !== 'undefined') {
+    // Defer unmeasured rows during active scroll to ResizeObserver's batched pass instead of thrashing offsetHeight per row.
+    return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(index)
+  }
   if (entry !== undefined && !instance.options.useCachedMeasurements) {
     const pending = pendingSeededKeys.get(instance)
     if (pending && pending.size > 0) {

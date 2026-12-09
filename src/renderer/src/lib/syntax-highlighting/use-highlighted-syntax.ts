@@ -16,7 +16,7 @@ import { recomputeOn } from '@/lib/recompute-on'
 import { BoundedMap } from '../../../../shared/collections/bounded-map'
 
 // Each token is a DOM node, so only the start of a very long block is colored.
-const MAX_HIGHLIGHTED_CODE_LENGTH = 50_000
+export const MAX_HIGHLIGHTED_CODE_LENGTH = 50_000
 // Tokenizing runs on the renderer thread, so it is spent in slices shorter than a frame.
 const RENDER_BUDGET_MS = 2
 // Longer fences skip the synchronous slice and color on the shared scheduler.
@@ -103,39 +103,82 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
     }
   }, [language, highlighter, source])
 
-  const tokenize = useMemo(
-    () => (highlighter ? createIncrementalSyntaxTokenizer(highlighter, theme) : null),
+  const session = useMemo(
+    () =>
+      highlighter
+        ? { tokenize: createIncrementalSyntaxTokenizer(highlighter, theme), livePrefix: '' }
+        : null,
     [highlighter, theme]
   )
   // Short blocks finish here and paint in color at once; longer ones continue below.
   const started = useMemo(() => {
-    const cached = finished.get(finishedKey(theme, language, source))
-    if (cached) {
-      return cached
+    // Keep live SyntaxLine identities while streaming instead of swapping to a foreign cache hit at 50 KB.
+    const canKeepLiveLines =
+      session !== null && session.livePrefix.length > 0 && source.startsWith(session.livePrefix)
+    if (!canKeepLiveLines && finished.size > 0) {
+      const cached = finished.get(finishedKey(theme, language, source))
+      if (cached) {
+        if (session) {
+          session.livePrefix = ''
+        }
+        return cached
+      }
     }
-    if (!tokenize) {
+    if (!session) {
       return null
     }
     const budgetMs = source.length > SYNC_HIGHLIGHT_LIMIT ? 0 : remainingRenderBudgetMs()
-    return tokenize(source, budgetMs)
-  }, [theme, language, source, tokenize])
+    const initial = session.tokenize(source, budgetMs)
+    if (initial.highlightedLength > 0) {
+      session.livePrefix = source.slice(0, Math.min(64, initial.highlightedLength))
+    }
+    if (source.length <= SYNC_HIGHLIGHT_LIMIT) {
+      rememberFinished(theme, language, source, initial)
+    }
+    return initial
+  }, [theme, language, source, session])
   const [continued, setContinued] = useState<{
     after: SyntaxProgress
     progress: SyntaxProgress
   } | null>(null)
   const progress = continued?.after === started ? continued.progress : started
-  rememberFinished(theme, language, source, progress)
+  const rememberedProgressRef = useRef<SyntaxProgress | null>(null)
+  useEffect(() => {
+    if (
+      source.length <= SYNC_HIGHLIGHT_LIMIT ||
+      !progress ||
+      progress.degraded ||
+      progress.highlightedLength < source.length ||
+      rememberedProgressRef.current === progress
+    ) {
+      return
+    }
+    if (code.length >= MAX_HIGHLIGHTED_CODE_LENGTH) {
+      rememberedProgressRef.current = progress
+      rememberFinished(theme, language, source, progress)
+      return
+    }
+    // Defer caching large blocks while streaming so partial prefixes do not thrash the cache on every frame.
+    const timer = setTimeout(() => {
+      rememberedProgressRef.current = progress
+      rememberFinished(theme, language, source, progress)
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [code.length, theme, language, source, progress])
 
   useEffect(() => {
-    if (!tokenize || !started || started.highlightedLength >= source.length) {
+    if (!session || !started || started.highlightedLength >= source.length) {
       return
     }
     return scheduleSyntaxHighlighting((budgetMs) => {
-      const next = tokenize(source, budgetMs)
+      const next = session.tokenize(source, budgetMs)
+      if (next.highlightedLength > 0) {
+        session.livePrefix = source.slice(0, Math.min(64, next.highlightedLength))
+      }
       setContinued({ after: started, progress: next })
       return next.highlightedLength >= source.length
     })
-  }, [source, started, tokenize])
+  }, [source, started, session])
 
   const latest = useRef({ theme, language, source, progress })
   useEffect(() => {

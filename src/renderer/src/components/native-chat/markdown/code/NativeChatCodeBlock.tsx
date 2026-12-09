@@ -105,7 +105,7 @@ export function NativeChatCodeBlock({
         )}
       >
         {highlights && language ? (
-          <code>
+          <code className="block">
             {colored && !previewing ? (
               <NativeChatHighlightedCode code={code} language={language} />
             ) : (

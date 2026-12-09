@@ -165,6 +165,9 @@ export async function runLongThread(h: Harness): Promise<ScenarioResult> {
   await wheelSteps(h.page, h.cdp, 120, 360, 16)
   await setRecording(h.page, 'frames', false)
   const after = await readProbe(h.page)
+  if (after.snapDetails.length > 0) {
+    h.log(`s4 snaps: ${after.snapDetails.join(' ; ')}`)
+  }
   const frames = frameStats(after.frames)
   const droppedPct = frames ? frames.droppedRatio * 100 : null
   const metrics = {
