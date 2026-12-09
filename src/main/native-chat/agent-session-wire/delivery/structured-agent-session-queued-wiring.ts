@@ -100,7 +100,8 @@ export function wireStructuredAgentSessionQueuedMessages(
               ctx.deps.adapter,
               ctx.deps.agents,
               sessionId,
-              record.provider
+              record.provider,
+              { respectBackpressure: true }
             )
           ),
         ...(record ? { provider: record.provider } : {}),

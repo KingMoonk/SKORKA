@@ -220,7 +220,9 @@ export async function admitStructuredAgentSessionSend(
             context.deps.adapter,
             context.deps.agents,
             ctx.sessionId,
-            record?.provider
+            record?.provider,
+            // Mail stays one at a time. A person's steer keeps the route through that hold.
+            { respectBackpressure: !fromPerson }
           )
         }),
         ...(switchesAgent && !queueOnly && record && context.deps.hasOpenDispatch?.(record)

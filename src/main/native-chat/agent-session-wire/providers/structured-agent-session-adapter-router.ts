@@ -172,6 +172,8 @@ export class StructuredAgentSessionAdapterRouter implements Adapter {
 
   steeringMode = (id: string) => this.liveOwnerOrNull(id)?.steeringMode?.(id)
 
+  steeringRoute = (id: string) => this.liveOwnerOrNull(id)?.steeringRoute?.(id)
+
   requiresModelTransitionRestart: NonNullable<Adapter['requiresModelTransitionRestart']> = (
     input
   ) => this.liveOwnerOrNull(input.sessionId)?.requiresModelTransitionRestart?.(input) ?? false
@@ -179,12 +181,10 @@ export class StructuredAgentSessionAdapterRouter implements Adapter {
   capturePendingOutput: Adapter['capturePendingOutput'] = (input) =>
     this.liveOwnerOrNull(input.sessionId)?.capturePendingOutput?.(input)
 
-  heldSends = (sessionId: string): ReadonlySet<string> | undefined =>
-    this.liveOwnerOrNull(sessionId)?.heldSends?.(sessionId)
+  heldSends = (id: string) => this.liveOwnerOrNull(id)?.heldSends?.(id)
 
-  holdsLiveProviderProcess = (sessionId: string, acquisitionGeneration: string): boolean =>
-    this.liveOwnerOrNull(sessionId)?.holdsLiveProviderProcess?.(sessionId, acquisitionGeneration) ??
-    false
+  holdsLiveProviderProcess = (id: string, generation: string) =>
+    this.liveOwnerOrNull(id)?.holdsLiveProviderProcess?.(id, generation) ?? false
 
   // A start's owner outlives its route: exit acknowledgment may drop the route while the owner
   // still reads its ending, so both calls reach the adapters by exact generation, not by route.

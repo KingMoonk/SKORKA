@@ -38,6 +38,7 @@ import { AcpConversationCopies } from '../conversation-copy/acp-conversation-cop
 import { AcpTextTasks } from '../text-task/acp-text-task'
 import { supportsAcpStructuredLocation } from './acp-structured-location-support'
 import { acpAcquireFailure } from './start/acp-startup-outcome'
+import { acpSessionSteeringMode, acpSessionSteeringRoute } from './acp-session-steering-mode'
 import { openAcpStart } from './start/acp-structured-start-open'
 import { orchestrationMailNotice } from '../../../shared/agent-session/journal/agent-session-message-source'
 
@@ -287,17 +288,15 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
     return session ? childState.isAcpReadySession(session) && session.turns.running : false
   }
 
+  steeringRoute: SessionAdapter['steeringRoute'] = (sessionId) =>
+    acpSessionSteeringRoute(this.children.sessions.get(sessionId))
+
   steeringMode: SessionAdapter['steeringMode'] = (sessionId) => {
     const session = this.children.sessions.get(sessionId)
-    // One mail at a time; concurrent-prompt dialects also wait while a permission/question card is open.
-    return childState.isAcpReadySession(session) &&
-      session.turns.running &&
-      session.turns.steersMail &&
-      !(session.spec.dialect.promptSteers && session.prompts.size > 0) &&
-      !session.turns.holdsSteers &&
-      !this.preparingMail.get(session)
-      ? 'inject'
-      : 'queue'
+    return acpSessionSteeringMode(
+      session,
+      childState.isAcpReadySession(session) ? this.preparingMail.get(session) : undefined
+    )
   }
 
   confirmIdle: NonNullable<SessionAdapter['confirmIdle']> = (sessionId) =>

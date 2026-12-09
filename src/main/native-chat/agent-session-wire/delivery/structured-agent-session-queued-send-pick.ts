@@ -64,7 +64,7 @@ export async function queuedSendWaits(
   if (picksOtherAgent) {
     return busy
   }
-  // Sending now must not cancel a turn the provider can only leave by interrupting it.
+  // Occupancy and an open permission card wait here. The card is still marked steer when the route can inject.
   if (
     busy &&
     agentSessionSteeringHoldsFollowUps(
@@ -72,7 +72,8 @@ export async function queuedSendWaits(
         context.deps.adapter,
         context.deps.agents,
         sessionId,
-        record?.provider
+        record?.provider,
+        { respectBackpressure: true }
       )
     )
   ) {
