@@ -10,6 +10,11 @@
       "pluginKey": "stablyai.orca-vscode-default-themes",
       "path": "stablyai.orca-vscode-default-themes",
       "contentHash": "ce11b29f4c21bedeaa3613e7ce9c4a6863f800e6945754ad1e36d04e24991139"
+    },
+    {
+      "pluginKey": "stablyai.skorka-skynet",
+      "path": "stablyai.skorka-skynet",
+      "contentHash": "424b3bea23232f93b7f56d2f69063f0dcfc23d72a4aff7b1f30d973f643c9851"
     }
   ]
 }

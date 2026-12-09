@@ -1,0 +1,100 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "skorka-skynet",
+  "publisher": "stablyai",
+  "name": "Skorka Skynet",
+  "version": "1.0.0",
+  "description": "Tailnet peer inbox, person-to-agent messages, and gameplay or design reviews over the direct Tailscale peer route.",
+  "license": "MIT",
+  "repository": "https://github.com/stablyai/orca",
+  "engines": {
+    "orca": ">=1.4.276"
+  },
+  "pluginApi": 1,
+  "main": "worker.mjs",
+  "contributes": {
+    "panels": [
+      {
+        "id": "skynet-inbox",
+        "title": "Skynet Inbox",
+        "icon": "globe",
+        "entry": "panel/index.html",
+        "ui": "html"
+      }
+    ],
+    "commands": [
+      {
+        "id": "skynet.openInbox",
+        "title": "Skynet: Open Inbox"
+      },
+      {
+        "id": "skynet.sendMessage",
+        "title": "Skynet: Send Tailnet Message"
+      },
+      {
+        "id": "skynet.refreshTailnet",
+        "title": "Skynet: Refresh Tailnet"
+      }
+    ],
+    "events": [{ "on": "peer.messageReceived" }],
+    "settings": [
+      {
+        "key": "allowedPeerLogins",
+        "title": "Allowed peer logins",
+        "description": "Comma-separated tailnet logins. Empty admits every peer the host already allowed. A non-empty list drops everyone else.",
+        "type": "string",
+        "multiline": true,
+        "default": "",
+        "placeholder": "brother@example.com, alex@example.com"
+      },
+      {
+        "key": "toolGateMode",
+        "title": "External tool gate",
+        "description": "How mutating tools are treated during an external-person turn. The desktop SessionToolPolicyGate enforces this mode.",
+        "type": "string",
+        "enum": ["prompt_on_external_turn", "allow_trusted_peers"],
+        "enumLabels": ["Prompt on external turn", "Allow trusted peers"],
+        "default": "prompt_on_external_turn"
+      },
+      {
+        "key": "outboundMode",
+        "title": "Outbound confirmation",
+        "description": "allowlist_auto sends to listed peers without asking. always_confirm asks every time. Unlisted peers always ask.",
+        "type": "string",
+        "enum": ["allowlist_auto", "always_confirm"],
+        "enumLabels": ["Allowlist sends automatically", "Always confirm"],
+        "default": "allowlist_auto"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "tailnet-badge",
+        "text": "Tailnet / 0",
+        "icon": "globe",
+        "tooltip": "Skynet tailnet peers and unread messages",
+        "command": "skynet.openInbox"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "skynet",
+        "command": "node",
+        "args": ["mcp-bridge.mjs"]
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "tailnet:read" },
+    { "kind": "sessions:list" },
+    { "kind": "sessions:deliver" },
+    { "kind": "peer:send" },
+    { "kind": "ui:approve" },
+    { "kind": "media:own" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" },
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" }
+  ]
+}

@@ -1,0 +1,187 @@
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
+import type { PeerMessagingHttpRouteHandler } from '../../runtime/tailscale/peer-messaging-http'
+import { setActiveTailscaleTransport } from '../../runtime/tailscale/active-tailscale-transport'
+import type { TailscaleTransportProvider } from '../../runtime/tailscale/tailscale-transport-provider'
+import { BROTHER, BROTHER_IP, CHRIS, CHRIS_IP } from './skorka-skynet-plugin-harness'
+
+export async function invokeHandler(
+  handler: PeerMessagingHttpRouteHandler,
+  input: {
+    method: string
+    url: string
+    remoteAddress: string
+    headers?: Record<string, string>
+    body?: Buffer | string
+  }
+): Promise<{ status: number; headers: Record<string, string>; body: Buffer }> {
+  const chunks = input.body
+    ? [Buffer.isBuffer(input.body) ? input.body : Buffer.from(input.body)]
+    : []
+  const req = Readable.from(chunks) as unknown as IncomingMessage
+  req.method = input.method
+  req.url = input.url
+  req.headers = Object.fromEntries(
+    Object.entries(input.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value])
+  )
+  ;(req as unknown as { socket: { remoteAddress: string; remotePort: number } }).socket = {
+    remoteAddress: input.remoteAddress,
+    remotePort: 51234
+  }
+  let status = 200
+  const responseHeaders: Record<string, string> = {}
+  const out: Buffer[] = []
+  let ended = false
+  const res = {
+    get writableEnded() {
+      return ended
+    },
+    get writableFinished() {
+      return ended
+    },
+    destroyed: false,
+    writeHead(code: number, hdrs?: Record<string, string>) {
+      status = code
+      if (hdrs) {
+        for (const [key, value] of Object.entries(hdrs)) {
+          responseHeaders[key.toLowerCase()] = String(value)
+        }
+      }
+      return this
+    },
+    write(chunk: Uint8Array | string) {
+      out.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk))
+      return true
+    },
+    end(chunk?: Uint8Array | string) {
+      if (chunk) {
+        out.push(typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk))
+      }
+      ended = true
+      return this
+    },
+    once() {
+      return this
+    }
+  } as unknown as ServerResponse
+  await handler(req, res)
+  return { status, headers: responseHeaders, body: Buffer.concat(out) }
+}
+
+function headerRecord(headers: HeadersInit | undefined): Record<string, string> {
+  const record: Record<string, string> = {}
+  new Headers(headers).forEach((value, key) => {
+    record[key] = value
+  })
+  return record
+}
+
+function bodyBuffer(body: BodyInit | null | undefined): Buffer | undefined {
+  if (body == null) {
+    return undefined
+  }
+  if (Buffer.isBuffer(body)) {
+    return body
+  }
+  if (body instanceof Uint8Array) {
+    return Buffer.from(body)
+  }
+  if (typeof body === 'string') {
+    return Buffer.from(body)
+  }
+  return undefined
+}
+
+export function routeFetch(
+  handler: PeerMessagingHttpRouteHandler,
+  remoteAddress: string
+): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    )
+    const result = await invokeHandler(handler, {
+      method: init?.method ?? 'GET',
+      url: `${url.pathname}${url.search}`,
+      remoteAddress,
+      headers: headerRecord(init?.headers),
+      body: bodyBuffer(init?.body)
+    })
+    return new Response(new Uint8Array(result.body), {
+      status: result.status,
+      headers: result.headers
+    })
+  }
+}
+
+export function whois(addr: string) {
+  if (addr === CHRIS_IP) {
+    return {
+      verifiedBy: 'tailscale-whois' as const,
+      isSelfOwner: false,
+      userLogin: CHRIS,
+      nodeId: 'node-chris',
+      dnsName: 'chris-pc.tailnet.ts.net',
+      tailnetIp: addr
+    }
+  }
+  if (addr === BROTHER_IP) {
+    return {
+      verifiedBy: 'tailscale-whois' as const,
+      isSelfOwner: false,
+      userLogin: BROTHER,
+      nodeId: 'node-bro',
+      dnsName: 'bro-pc.tailnet.ts.net',
+      tailnetIp: addr
+    }
+  }
+  if (addr === '100.64.0.99') {
+    return {
+      verifiedBy: 'tailscale-whois' as const,
+      isSelfOwner: false,
+      userLogin: 'stranger@tailnet',
+      nodeId: 'node-stranger',
+      dnsName: 'stranger.tailnet.ts.net',
+      tailnetIp: addr
+    }
+  }
+  return null
+}
+
+export function installTailnet() {
+  setActiveTailscaleTransport({
+    getStatus: async () => ({
+      state: 'connected',
+      mode: 'full',
+      self: {
+        nodeId: 'node-chris',
+        dnsName: 'chris-pc.tailnet.ts.net',
+        tailnetIps: [CHRIS_IP],
+        userLogin: CHRIS,
+        backendState: 'Running'
+      },
+      activePeers: 1,
+      lastHealthyAtMs: 1
+    }),
+    discoverPeers: async () => [
+      {
+        nodeId: 'node-chris',
+        dnsName: 'chris-pc.tailnet.ts.net',
+        tailnetIp: CHRIS_IP,
+        tailnetIps: [CHRIS_IP],
+        userLogin: CHRIS,
+        hostname: 'chris-pc',
+        online: true
+      },
+      {
+        nodeId: 'node-bro',
+        dnsName: 'bro-pc.tailnet.ts.net',
+        tailnetIp: BROTHER_IP,
+        tailnetIps: [BROTHER_IP],
+        userLogin: BROTHER,
+        hostname: 'bro-pc',
+        online: false
+      }
+    ]
+  } as unknown as TailscaleTransportProvider)
+}

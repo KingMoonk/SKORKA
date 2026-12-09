@@ -1,0 +1,24 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Skynet Inbox</title>
+    <link rel="stylesheet" href="panel.css" />
+  </head>
+  <body>
+    <header class="top">
+      <h1>Skynet</h1>
+      <p id="badge" class="badge">Tailnet / 0</p>
+    </header>
+    <p id="banner" class="banner" hidden>Tailnet is down. This machine is local only.</p>
+    <nav class="tabs" aria-label="Skynet views">
+      <button type="button" id="tab-peers" data-tab="peers">Peers</button>
+      <button type="button" id="tab-inbox" data-tab="inbox">Inbox</button>
+      <button type="button" id="tab-reviews" data-tab="reviews">Reviews</button>
+    </nav>
+    <section id="view-peers" data-view="peers"></section>
+    <section id="view-inbox" data-view="inbox" hidden></section>
+    <section id="view-reviews" data-view="reviews" hidden></section>
+    <script src="panel.js"></script>
+  </body>
+</html>
