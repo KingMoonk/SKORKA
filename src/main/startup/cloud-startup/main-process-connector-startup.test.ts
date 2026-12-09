@@ -124,6 +124,27 @@ vi.mock('../../runtime/mobile-cloud-relay/relay-host-install', () => ({
   }
 }))
 
+vi.mock('../../runtime/tailscale', () => ({
+  createTailscaleTransportProvider: () => ({
+    getStatus: async () => ({
+      state: 'tailnet_down',
+      mode: 'local_only',
+      activePeers: 0,
+      lastHealthyAtMs: null
+    }),
+    subscribeStatus: () => () => {},
+    dispose: () => {
+      fixture.relayStops += 1
+    }
+  }),
+  setActiveTailscaleTransport: () => {},
+  getActiveTailscaleTransport: () => null,
+  disposeActiveTailscaleTransport: () => {
+    fixture.relayStops += 1
+  },
+  mapTailscaleStatusToRelayDetail: () => ({ status: 'offline' as const })
+}))
+
 vi.mock('../../ipc/shared-bot-hosts', () => ({
   registerSharedBotHostsHandlers: () => ({
     stop: () => {
@@ -207,8 +228,11 @@ afterEach(() => {
 })
 
 async function install() {
-  const { installMainProcessConnectorCloud, fenceMainProcessCloudOnQuit } =
-    await import('./main-process-connector-startup')
+  const {
+    installMainProcessConnectorCloud,
+    fenceMainProcessCloudOnQuit,
+    isMainProcessCloudFenced
+  } = await import('./main-process-connector-startup')
   const { startMainProcessRelayService } = await import('./main-process-relay-startup')
   const { mainProcessState: state } = await import('../main-process-state')
   const { installMainProcessQuitHandlers } = await import('../quit/main-process-quit')
@@ -245,6 +269,7 @@ async function install() {
   return {
     connector,
     fenceMainProcessCloudOnQuit,
+    isMainProcessCloudFenced,
     disposeClose,
     state,
     window,
@@ -254,7 +279,8 @@ async function install() {
 }
 
 it('keeps cloud and agent services through a quit veto and saves after a stop throws on update quit', async () => {
-  const { window, webContents, disposeClose, connector, probe } = await install()
+  const { window, webContents, disposeClose, connector, probe, isMainProcessCloudFenced } =
+    await install()
   try {
     fixture.app.quit()
     window.emit('close', { preventDefault: () => {} })
@@ -287,7 +313,8 @@ it('keeps cloud and agent services through a quit veto and saves after a stop th
       applyAutomaticUpdatesSetting: () => {}
     })
     fixture.app.quit()
-    expect(fixture.relay?.isFenced()).toBe(false)
+    expect(fixture.relay).toBeNull()
+    expect(isMainProcessCloudFenced()).toBe(false)
     expect(wire.hellos).toHaveLength(1)
     const { structuredAgentSessionTeardownTrigger } =
       await import('../../runtime/agent-session/installation/structured-agent-session-runtime-teardown')
@@ -300,7 +327,7 @@ it('keeps cloud and agent services through a quit veto and saves after a stop th
       awake: false
     })
     expect(fixture.pollSignal?.aborted).toBe(true)
-    expect(fixture.relay?.isFenced()).toBe(true)
+    expect(isMainProcessCloudFenced()).toBe(true)
     expect(connector.knownAccount()).toBeNull()
     expect(await probe()).toMatchObject({ ok: false })
     await finished
@@ -314,8 +341,15 @@ it('keeps cloud and agent services through a quit veto and saves after a stop th
 })
 
 it('keeps a switched profile fenced when unload is vetoed after restart-committed', async () => {
-  const { webContents, disposeClose, connector, probe, fenceMainProcessCloudOnQuit, state } =
-    await install()
+  const {
+    webContents,
+    disposeClose,
+    connector,
+    probe,
+    fenceMainProcessCloudOnQuit,
+    isMainProcessCloudFenced,
+    state
+  } = await install()
   const { registerOrcaProfileActionHandlers } =
     await import('../../ipc/profiles/orca-profile-action-handlers')
   vi.useFakeTimers({ toFake: ['setTimeout'] })
@@ -352,7 +386,7 @@ it('keeps a switched profile fenced when unload is vetoed after restart-committe
     expect(state.isQuitting).toBe(false)
     expect(connector.status()).toBe('unreachable')
     expect(await probe()).toMatchObject({ ok: false })
-    expect(fixture.relay?.isFenced()).toBe(true)
+    expect(isMainProcessCloudFenced()).toBe(true)
   } finally {
     disposeClose()
   }

@@ -1,7 +1,15 @@
 import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
 import type { MobileRelayStatus } from '../../shared/remote-runtime/relay/mobile-relay-status'
-import { installRelayHost, type RelayHost } from '../runtime/mobile-cloud-relay/relay-host-install'
+import type { RemoteTransportStatus } from '../../shared/remote-runtime/transport'
+import type { RelayHost, RelayHostOptions } from '../runtime/mobile-cloud-relay/relay-host-install'
 import type { OrcaRuntimeRpcServer } from '../runtime/rpc/server/runtime-rpc'
+import {
+  createTailscaleTransportProvider,
+  disposeActiveTailscaleTransport,
+  getActiveTailscaleTransport,
+  setActiveTailscaleTransport,
+  type TailscaleTransportProvider
+} from '../runtime/tailscale'
 import type { BackendServiceCleanup } from '../backend/service-composition'
 
 export type OrcadRelay = Pick<RelayHost, 'accountChanged' | 'signOutStarted'> & {
@@ -9,12 +17,61 @@ export type OrcadRelay = Pick<RelayHost, 'accountChanged' | 'signOutStarted'> & 
 }
 
 /**
- * orcad's relay, as its own Orca account and keys, so phones reach it without a direct path.
- * Created before the account so its sign-in and sign-out hooks always find it.
+ * orcad's remote transport, so phones reach it over Tailscale. Created before the account so its
+ * sign-in and sign-out hooks always find it. A test may pass `install` to stub the legacy host;
+ * production leaves it unset and never dials the Orca Cloud Relay.
  */
 export function createOrcadRelay(
   registerCleanup: (cleanup: BackendServiceCleanup) => void,
-  install: typeof installRelayHost = installRelayHost
+  install?: (options: RelayHostOptions) => RelayHost
+): OrcadRelay {
+  if (install) {
+    return createInstalledOrcadRelay(registerCleanup, install)
+  }
+  return createTailscaleOrcadRelay(registerCleanup)
+}
+
+function createTailscaleOrcadRelay(
+  registerCleanup: (cleanup: BackendServiceCleanup) => void
+): OrcadRelay {
+  let provider: TailscaleTransportProvider | null = null
+  let lastLogged: string | null = null
+  const logStatus = (status: RemoteTransportStatus): void => {
+    const line = `${status.state} (${status.mode})`
+    if (line === lastLogged) {
+      return
+    }
+    lastLogged = line
+    console.error(`[orcad] tailscale ${line}`)
+  }
+  return {
+    accountChanged: () => {
+      void provider?.getStatus()
+    },
+    signOutStarted: () => {},
+    start: (_rpc) => {
+      const started = createTailscaleTransportProvider()
+      provider = started
+      setActiveTailscaleTransport(started)
+      started.subscribeStatus(logStatus)
+      void started.getStatus()
+      registerCleanup(() => {
+        if (getActiveTailscaleTransport() === started) {
+          disposeActiveTailscaleTransport()
+        } else {
+          started.dispose()
+        }
+        if (provider === started) {
+          provider = null
+        }
+      })
+    }
+  }
+}
+
+function createInstalledOrcadRelay(
+  registerCleanup: (cleanup: BackendServiceCleanup) => void,
+  install: (options: RelayHostOptions) => RelayHost
 ): OrcadRelay {
   let host: RelayHost | null = null
   let stopping = false

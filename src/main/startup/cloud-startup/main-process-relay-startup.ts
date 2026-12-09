@@ -1,26 +1,52 @@
-import { app, powerMonitor } from 'electron'
-import { getProfileUserDataPath } from '../../orca-profiles/profile-storage-paths'
+import { powerMonitor } from 'electron'
+import type { RemoteTransportStatus } from '../../../shared/remote-runtime/transport'
 import type { OrcaRuntimeRpcServer } from '../../runtime/rpc/server/runtime-rpc'
-import { installRelayHost } from '../../runtime/mobile-cloud-relay/relay-host-install'
+import {
+  createTailscaleTransportProvider,
+  disposeActiveTailscaleTransport,
+  getActiveTailscaleTransport,
+  mapTailscaleStatusToRelayDetail,
+  setActiveTailscaleTransport
+} from '../../runtime/tailscale'
 import { publishDesktopRelayStatus } from './main-process-relay-status'
 import { mainProcessState as state } from '../main-process-state'
 import { isMainProcessCloudFenced } from './main-process-connector-startup'
 
 /**
- * The desktop's or Electron `orca serve`'s relay, as this process's own Orca account, so phones
- * reach it without a direct path. Register before proxy readiness; the install waits for it.
+ * The desktop's or Electron `orca serve`'s remote transport. Phones reach this host over Tailscale
+ * MagicDNS or a tailnet address. This process never dials the Orca Cloud Relay.
  */
-export function startMainProcessRelayService(runtimeRpc: OrcaRuntimeRpcServer): void {
+export function startMainProcessRelayService(_runtimeRpc: OrcaRuntimeRpcServer): void {
   if (isMainProcessCloudFenced()) {
     return
   }
-  state.core.relayHost = installRelayHost({
-    runtimeRpc,
-    userDataPath: getProfileUserDataPath(),
-    appVersion: app.getVersion(),
-    whenNetworkReady: state.initialProxyApplicationReady,
-    isFenced: isMainProcessCloudFenced,
-    onStatus: publishDesktopRelayStatus
+  const provider = createTailscaleTransportProvider()
+  setActiveTailscaleTransport(provider)
+  const publish = (status: RemoteTransportStatus): void => {
+    const detail = mapTailscaleStatusToRelayDetail(status)
+    publishDesktopRelayStatus(detail.status, detail.cellUrl)
+    state.mainWindow?.webContents.send('tailscale:transportStatusChanged', status)
+  }
+  provider.subscribeStatus(publish)
+  void provider.getStatus()
+  state.core.relayHost = {
+    ensureLive: () => {
+      void provider.getStatus()
+    },
+    accountChanged: () => {
+      void provider.getStatus()
+    },
+    signOutStarted: () => {},
+    fence: () => {},
+    stop: () => {
+      if (getActiveTailscaleTransport() === provider) {
+        disposeActiveTailscaleTransport()
+        return
+      }
+      provider.dispose()
+    }
+  }
+  powerMonitor.on('resume', () => {
+    void provider.getStatus()
   })
-  powerMonitor.on('resume', () => state.core.relayHost?.ensureLive())
 }

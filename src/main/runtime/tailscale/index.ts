@@ -44,6 +44,14 @@ export {
 } from './tailscale-transport-provider'
 
 export {
+  disposeActiveTailscaleTransport,
+  getActiveTailscaleTransport,
+  getOrCreateActiveTailscaleTransport,
+  mapTailscaleStatusToRelayDetail,
+  setActiveTailscaleTransport
+} from './active-tailscale-transport'
+
+export {
   createPeerAttachmentCancellationFromAbortSignal,
   createTailscalePeerAttachmentClient,
   type PeerAttachmentRpcCallOptions,

@@ -1,5 +1,6 @@
 import type { DesktopPairingNotification } from '../../../shared/remote-runtime/pairing/desktop-pairing-notification'
 import type { MobileRelayStatusDetail } from '../../../shared/remote-runtime/relay/mobile-relay-status'
+import type { RemoteTransportStatus } from '../../../shared/remote-runtime/transport'
 import type { MobilePairingConnectionMode } from '../../../shared/remote-runtime/pairing/mobile-pairing-connection-mode'
 import type { RuntimePairingReach } from '../../../shared/remote-runtime/pairing/runtime-pairing-reach'
 import type { MobileRelayMintFailure } from '../../../shared/remote-runtime/relay/mobile-relay-mint-failure'
@@ -89,6 +90,10 @@ export type MobileApi = {
   }) => Promise<{ revoked: boolean; alreadyRevoked?: boolean }>
   getRelayStatus: () => Promise<MobileRelayStatusDetail>
   onRelayStatusChanged: (callback: (detail: MobileRelayStatusDetail) => void) => () => void
+  /** Tailscale health for diagnostics. The relay badge still follows `onRelayStatusChanged`. */
+  onTailscaleTransportStatusChanged: (
+    callback: (status: RemoteTransportStatus) => void
+  ) => () => void
   /** Fires when a paired phone or runtime grant changes so open lists can refetch. */
   onDevicesChanged: (callback: () => void) => () => void
   consumePendingUnpairedDeviceAuthFailure?: () => Promise<boolean>

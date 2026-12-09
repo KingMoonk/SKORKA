@@ -32,6 +32,7 @@ import { delegatedDevicesContext } from './pairing/delegated-devices-context'
 import { classifyRuntimeLongPoll } from './runtime-rpc-long-poll'
 import { RuntimeRpcBotShareDevices } from './runtime-rpc-bot-share-devices'
 import { exchangeSocketPairingTicket } from './runtime-rpc-pairing-ticket-exchange'
+import { activeTailscaleAdvertisedEndpoints } from '../../tailscale/active-tailscale-transport'
 import { createPairingDirectEndpointsReader } from './pairing/network/pairing-direct-endpoints'
 import { socketPairingRpcContext } from './runtime-rpc-socket-pairing-context'
 import { limitRuntimeRpcReplySize } from './runtime-rpc-reply-size-limit'
@@ -61,7 +62,10 @@ type PairedDeviceContext = Pick<
 export class RuntimeRpcDeviceDispatch extends RuntimeRpcBotShareDevices {
   protected readonly stagedReplies = new RuntimeRpcStagedReplies(() => this.runtime.getRuntimeId())
   private readonly readPairingDirectEndpoints = createPairingDirectEndpointsReader(
-    () => this.transports.find((transport) => transport.kind === 'websocket')?.endpoint ?? null
+    () => this.transports.find((transport) => transport.kind === 'websocket')?.endpoint ?? null,
+    undefined,
+    undefined,
+    { tailscaleEndpoints: activeTailscaleAdvertisedEndpoints }
   )
 
   protected delegatedPhoneServerOffers(
@@ -282,15 +286,14 @@ export class RuntimeRpcDeviceDispatch extends RuntimeRpcBotShareDevices {
   async deliverBotShareHeldMessage(
     delivery: Extract<ConnectorDelivery, { kind: 'share_send' }>
   ): Promise<ConnectorDeliveryResult> {
-    const devices = this.botShareDevices
-    if (!devices) {
+    if (!this.botShareDevices) {
       return { outcome: 'refused', reason: 'unknown_device' }
     }
     return await deliverBotShareHeldMessage(
       {
         hostKeypair: this.e2eeKeypair,
         bots: this.runtime.bots,
-        devices,
+        devices: this.botShareDevices,
         call: (device, method, params) => this.callAsBotShareDevice(device, method, params),
         fence: (sessionId) =>
           getStructuredAgentSessionHost()?.deps.store.getConversation(sessionId)?.currentFence ??

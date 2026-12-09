@@ -4,7 +4,11 @@ import type { OrcaRuntimeRpcServer } from '../../runtime/rpc/server/runtime-rpc'
 import { mainProcessState as state } from '../main-process-state'
 
 // Push authenticates by host keypair, so accountless hosts must register phones too; shared startup state supplies the runtime in both modes.
+// Outbound cloud push stays off unless a process explicitly opts in. Local work does not need it.
 export function startDesktopPushService(runtimeRpc: OrcaRuntimeRpcServer): void {
+  if (process.env.ORCA_ENABLE_CLOUD_PUSH !== '1') {
+    return
+  }
   const runtime: OrcaRuntimeService | null = state.core.runtime
   if (!runtime) {
     console.warn('[push] Background push startup skipped: runtime not started')

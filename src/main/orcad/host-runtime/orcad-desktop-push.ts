@@ -10,6 +10,9 @@ export function startOrcadDesktopPushService(
   runtime: OrcaRuntimeService,
   runtimeRpc: OrcaRuntimeRpcServer
 ): void {
+  if (process.env.ORCA_ENABLE_CLOUD_PUSH !== '1') {
+    return
+  }
   const pushService = DesktopPushService.create({
     runtime,
     runtimeRpc,

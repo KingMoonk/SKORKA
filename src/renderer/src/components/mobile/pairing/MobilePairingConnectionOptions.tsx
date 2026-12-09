@@ -15,7 +15,7 @@ import { relayClockSkewMessage } from '../relay-clock-skew-message'
 import { useMobileRelayStatus } from '../use-mobile-relay-status'
 
 function relayStatusLabel(status: MobileRelayStatus, t: Translate = translate): string {
-  if (status === 'registered') {
+  if (status === 'registered' || status === 'online') {
     return t('auto.components.settings.MobilePairingConnectionOptions.ready', 'Ready')
   }
   if (status === 'connecting') {

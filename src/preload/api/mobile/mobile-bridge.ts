@@ -1,6 +1,7 @@
 import { ipcRenderer } from 'electron'
 import type { DesktopPairingNotification } from '../../../shared/remote-runtime/pairing/desktop-pairing-notification'
 import type { MobileRelayStatusDetail } from '../../../shared/remote-runtime/relay/mobile-relay-status'
+import type { RemoteTransportStatus } from '../../../shared/remote-runtime/transport'
 import type { MobilePairingConnectionMode } from '../../../shared/remote-runtime/pairing/mobile-pairing-connection-mode'
 import type { RuntimePairingReach } from '../../../shared/remote-runtime/pairing/runtime-pairing-reach'
 import type { MobileRelayMintFailure } from '../../../shared/remote-runtime/relay/mobile-relay-mint-failure'
@@ -86,6 +87,15 @@ export const mobileApi = {
       callback(detail)
     ipcRenderer.on('mobile:relayStatusChanged', listener)
     return () => ipcRenderer.removeListener('mobile:relayStatusChanged', listener)
+  },
+
+  onTailscaleTransportStatusChanged: (
+    callback: (status: RemoteTransportStatus) => void
+  ): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: RemoteTransportStatus) =>
+      callback(status)
+    ipcRenderer.on('tailscale:transportStatusChanged', listener)
+    return () => ipcRenderer.removeListener('tailscale:transportStatusChanged', listener)
   },
 
   onDevicesChanged: (callback: () => void): (() => void) => {

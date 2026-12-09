@@ -1,6 +1,7 @@
 export const MOBILE_RELAY_STATUSES = [
   'connecting',
   'registered',
+  'online',
   'standby',
   'draining',
   'offline'
