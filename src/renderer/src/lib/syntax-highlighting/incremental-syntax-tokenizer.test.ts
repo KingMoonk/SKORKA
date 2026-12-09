@@ -43,7 +43,7 @@ function paintOpen(state: SyntaxHighlightState | undefined): boolean {
 function paintState(open: boolean): SyntaxHighlightState {
   const state = { open }
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the fake highlighter's resume flag is not a TextMate stack; the tokenizer only passes it back.
-  return state as SyntaxHighlightState
+  return state as unknown as SyntaxHighlightState
 }
 
 function view(

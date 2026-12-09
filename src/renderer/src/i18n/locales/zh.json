@@ -20490,7 +20490,6 @@
         "planMode": "规划",
         "send": "发送",
         "alternateSteerHint": "{{shortcut}} 立即发送",
-        "alternateInterruptHint": "{{shortcut}} 中断并发送",
         "previewQueue": "加入队列",
         "previewSteer": "立即发送",
         "previewSteerQueued": "立即发送下一条",
@@ -21174,7 +21173,6 @@
       "queuedMessages": {
         "alreadySent": "此消息已发送",
         "listLabel": "排队的消息",
-        "steer": "立即发送",
         "send": "发送",
         "steerHint": "在智能体工作时立即发送",
         "interrupt": "中断并发送",

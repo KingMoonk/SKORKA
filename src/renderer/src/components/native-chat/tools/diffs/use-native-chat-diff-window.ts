@@ -29,5 +29,14 @@ export function useNativeChatDiffWindow({
     initialRect: { width: 640, height: 288 },
     getItemKey
   })
-  return { totalSize: measured.totalSize, rows: measured.virtualRows }
+  return {
+    totalSize: measured.totalSize,
+    rows: measured.virtualRows.map((row) => ({
+      // TanStack's Key includes bigint; getItemKey here returns a string, and React keys do not.
+      key: typeof row.key === 'bigint' ? row.index : row.key,
+      index: row.index,
+      size: row.size,
+      start: row.start
+    }))
+  }
 }

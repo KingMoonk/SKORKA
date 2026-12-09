@@ -21648,7 +21648,6 @@
         "send": "Senden",
         "planMode": "Planen",
         "alternateSteerHint": "{{shortcut}} zum Steuern",
-        "alternateInterruptHint": "{{shortcut}} zum Unterbrechen & Senden",
         "previewQueue": "Einreihen",
         "previewSteer": "Steuern",
         "previewSteerQueued": "Wartende steuern",
@@ -22326,7 +22325,6 @@
         "accept": "Vorschlag übernehmen"
       },
       "queuedMessages": {
-        "steer": "Steuern",
         "send": "Senden",
         "steerHint": "Jetzt senden, während der Agent weiterarbeitet",
         "interrupt": "Unterbrechen & senden",

@@ -20585,7 +20585,6 @@
         "planMode": "計画",
         "send": "送信",
         "alternateSteerHint": "{{shortcut}} で今すぐ送信",
-        "alternateInterruptHint": "{{shortcut}} で中断して送信",
         "previewQueue": "キューに入れる",
         "previewSteer": "今すぐ送信",
         "previewSteerQueued": "次を今すぐ送信",
@@ -21262,7 +21261,6 @@
       "queuedMessages": {
         "alreadySent": "このメッセージはすでに送信されています。",
         "listLabel": "キュー内のメッセージ",
-        "steer": "今すぐ送信",
         "send": "送信",
         "steerHint": "Agent の作業中に今すぐ送信します",
         "interrupt": "中断して送信",

@@ -20998,7 +20998,6 @@
         "recent": "Recientes",
         "send": "Enviar",
         "alternateSteerHint": "{{shortcut}} para enviar ahora",
-        "alternateInterruptHint": "{{shortcut}} para interrumpir y enviar",
         "previewQueue": "Poner en cola",
         "previewSteer": "Enviar ahora",
         "previewSteerQueued": "Enviar el siguiente ahora",
@@ -21512,7 +21511,6 @@
       "queuedMessages": {
         "alreadySent": "Este mensaje ya se envió.",
         "listLabel": "Mensajes en cola",
-        "steer": "Enviar ahora",
         "send": "Enviar",
         "steerHint": "Enviar ahora, mientras el agente sigue trabajando",
         "interrupt": "Interrumpir y enviar",

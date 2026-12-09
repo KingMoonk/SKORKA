@@ -21658,7 +21658,6 @@
         "planMode": "Planla",
         "send": "Gönder",
         "alternateSteerHint": "Yönlendirmek için {{shortcut}}",
-        "alternateInterruptHint": "Kesip göndermek için {{shortcut}}",
         "previewQueue": "Sıraya al",
         "previewSteer": "Yönlendir",
         "previewSteerQueued": "Sıradakini yönlendir",
@@ -22332,7 +22331,6 @@
         "accept": "Öneriyi kullan"
       },
       "queuedMessages": {
-        "steer": "Yönlendir",
         "send": "Gönder",
         "steerHint": "Ajan çalışmaya devam ederken şimdi gönder",
         "interrupt": "Kes ve gönder",

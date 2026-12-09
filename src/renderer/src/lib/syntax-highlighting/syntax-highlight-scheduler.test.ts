@@ -4,7 +4,10 @@ import { scheduleSyntaxHighlighting } from './syntax-highlight-scheduler'
 function schedulingNavigator(host: typeof globalThis): {
   scheduling?: { isInputPending?: () => boolean }
 } {
-  return host.navigator
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the test only reads the optional Scheduling API, which this Navigator type does not declare.
+  return host.navigator as unknown as {
+    scheduling?: { isInputPending?: () => boolean }
+  }
 }
 
 function installInputPending(pending: () => boolean): () => void {

@@ -15887,7 +15887,8 @@
           "agentStatusChanged": "When an agent’s status changes",
           "detail": "Background code runs",
           "workspaceChanged": "When you switch workspace or its terminals change",
-          "editorTypographyChanged": "When the editor font or zoom changes"
+          "editorTypographyChanged": "When the editor font or zoom changes",
+          "peerMessageReceived": "When a verified peer message arrives over Tailscale"
         },
         "pluginInstallAction": {
           "installed": "{{value0}} installed",
@@ -22577,7 +22578,6 @@
         "moreControls": "More chat controls",
         "exitPlanMode": "Exit plan mode",
         "alternateSteerHint": "{{shortcut}} to steer",
-        "alternateInterruptHint": "{{shortcut}} to interrupt & send",
         "previewQueue": "Queue",
         "previewSteer": "Steer",
         "previewSteerQueued": "Steer queued",
@@ -23312,7 +23312,6 @@
         "accept": "Accept suggestion"
       },
       "queuedMessages": {
-        "steer": "Steer",
         "send": "Send",
         "sendAll": "Send all",
         "steerHint": "Send now, while the agent keeps working",
@@ -23356,7 +23355,8 @@
         "moreRows": "+{{value0}} more",
         "tooLongToSave": "Too long to save. Shorten it.",
         "tooLongToSaveQuoted": "Too long to save. Shorten it or remove the quote.",
-        "switchesTo": "Switches to {{agent}}"
+        "switchesTo": "Switches to {{agent}}",
+        "steerNow": "Steer now"
       },
       "thought": "Thought",
       "thoughtForDuration": "Thought for {{duration}}",
@@ -33674,6 +33674,11 @@
       "open": "Open",
       "alwaysAllow": "Always allow {{host}}",
       "cancel": "Cancel"
+    }
+  },
+  "peerMessaging": {
+    "approval": {
+      "alwaysAllowPeer": "Always allow {{peer}}"
     }
   }
 }

@@ -22500,7 +22500,6 @@
         "planMode": "Planejar",
         "send": "Enviar",
         "alternateSteerHint": "{{shortcut}} para orientar",
-        "alternateInterruptHint": "{{shortcut}} para interromper e enviar",
         "previewQueue": "Colocar na fila",
         "previewSteer": "Orientar",
         "previewSteerQueued": "Orientar o próximo",
@@ -23448,7 +23447,6 @@
         "accept": "Aceitar sugestão"
       },
       "queuedMessages": {
-        "steer": "Orientar",
         "send": "Enviar",
         "steerHint": "Enviar agora, enquanto o agente continua trabalhando",
         "interrupt": "Interromper e enviar",

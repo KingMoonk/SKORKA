@@ -22803,7 +22803,6 @@
         "planMode": "Планирование",
         "send": "Отправить",
         "alternateSteerHint": "{{shortcut}}, чтобы направить",
-        "alternateInterruptHint": "{{shortcut}}, чтобы прервать и отправить",
         "previewQueue": "В очередь",
         "previewSteer": "Направить",
         "previewSteerQueued": "Направить следующее",
@@ -23583,7 +23582,6 @@
       "visualLoading": "Загрузка визуализации",
       "visualOpenInNewTab": "Открыть в новой вкладке",
       "queuedMessages": {
-        "steer": "Сейчас",
         "send": "Отправить",
         "steerHint": "Отправить сейчас, пока агент продолжает работу",
         "interrupt": "Прервать и отправить",
