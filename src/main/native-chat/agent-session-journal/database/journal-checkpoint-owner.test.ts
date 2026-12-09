@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Worker } from 'node:worker_threads'
@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import Database from '../../../sqlite/sync-database'
 import { JournalCheckpointOwner } from './journal-checkpoint-owner'
 import { journalCheckpointWorkerSource } from './journal-checkpoint-worker-source'
+import { journalWalWriterRelief } from './journal-wal-writer-relief'
 
 const cleanup: (() => unknown)[] = []
 afterEach(async () => {
@@ -130,4 +131,74 @@ it('close waits for a retiring idle worker even after a new worker replaced it',
   fakes[0]!.exit()
   await closing
   expect(closed).toBe(true)
+})
+
+it('rate-limits oversized WAL statSync checks across consecutive commits and forces checks on retirement', () => {
+  const root = mkdtempSync(join(tmpdir(), 'journal-checkpoint-oversized-rate-'))
+  cleanup.push(() => rmSync(root, { recursive: true }))
+  const filename = join(root, 'chat.db')
+  const writer = new Database(filename)
+  cleanup.push(() => writer.close())
+  writer.exec(`PRAGMA page_size=512; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+    CREATE TABLE writes(id INTEGER PRIMARY KEY, body TEXT);`)
+  writer.pragma('wal_checkpoint(TRUNCATE)')
+
+  let clock = 10_000
+  let statCalls = 0
+  const relief = journalWalWriterRelief(writer, filename, {
+    stat: (path) => {
+      statCalls += 1
+      return statSync(path)
+    },
+    now: () => clock
+  })
+  const owner = new JournalCheckpointOwner(writer, filename, {
+    relief,
+    factory: () => {
+      throw new Error('unexpected checkpoint worker spawn')
+    }
+  })
+  cleanup.push(() => owner.close())
+
+  const insert = writer.prepare('INSERT INTO writes VALUES (?, ?)')
+  for (let i = 1; i <= 50; i += 1) {
+    insert.run(i, `row-${i}`)
+    owner.afterCommit()
+  }
+  expect(statCalls).toBe(1)
+
+  insert.run(51, 'row-51')
+  owner.afterCommit()
+  expect(statCalls).toBe(2)
+
+  clock += 1_000
+  insert.run(52, 'row-52')
+  owner.afterCommit()
+  expect(statCalls).toBe(3)
+
+  insert.run(53, 'row-53')
+  owner.afterCommit({ force: true })
+  expect(statCalls).toBe(4)
+})
+
+it('triggers off-thread PASSIVE checkpoints at 500 WAL frames before reaching 1000', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'journal-checkpoint-500-frames-'))
+  cleanup.push(() => rmSync(root, { recursive: true }))
+  const filename = join(root, 'chat.db')
+  const writer = new Database(filename)
+  cleanup.push(() => writer.close())
+  writer.exec(`PRAGMA page_size=512; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
+    CREATE TABLE writes(id INTEGER PRIMARY KEY, body BLOB);`)
+  const owner = new JournalCheckpointOwner(writer, filename)
+  cleanup.push(() => owner.close())
+
+  // ~600 frames at 512-byte pages: above the 500-frame burst threshold and below 1000.
+  writer.prepare('INSERT INTO writes VALUES(?, zeroblob(300000))').run(1)
+  owner.afterCommit()
+  await vi.waitFor(() => {
+    const state = writer.prepare('PRAGMA wal_checkpoint(NOOP)').get()
+    expect(Number(state?.log)).toBeGreaterThanOrEqual(500)
+    expect(Number(state?.log)).toBeLessThan(1000)
+    expect(state?.checkpointed).toBe(state?.log)
+  })
 })

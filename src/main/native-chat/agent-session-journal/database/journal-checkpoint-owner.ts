@@ -53,7 +53,7 @@ export class JournalCheckpointOwner {
           return false
         }
         this.measure()
-        return !this.needsCheckpoint()
+        return !this.needsCheckpoint(() => this.options.relief?.oversized(true) === true)
       },
       onChecked: () => {
         this.syncWriterCheckpoints()
@@ -61,10 +61,10 @@ export class JournalCheckpointOwner {
           !this.stopped &&
           !this.closing &&
           !this.writer.isTransaction &&
-          this.options.relief?.oversized()
+          this.options.relief?.oversized(true)
         ) {
           this.measure()
-          this.truncateIfOversized()
+          this.truncateIfOversized(() => true)
         }
       }
     })
@@ -81,7 +81,7 @@ export class JournalCheckpointOwner {
       this.measure()
       this.syncWriterCheckpoints()
       // Only spawn eagerly when a prior run left behind a checkpointable WAL backlog.
-      if (this.needsCheckpoint()) {
+      if (this.needsCheckpoint(() => this.options.relief?.oversized(true) === true)) {
         this.workers.spawn()
       }
     } catch (error) {
@@ -90,21 +90,26 @@ export class JournalCheckpointOwner {
     }
   }
 
-  oversized(): boolean {
-    return this.options.relief?.oversized() === true
+  oversized(force = false): boolean {
+    return this.options.relief?.oversized(force) === true
   }
 
   /** Also called in finally after rollback or partially successful autocommit maintenance. */
-  afterCommit(): void {
+  afterCommit(options?: { force?: boolean }): void {
     if (this.stopped || this.closing || this.writer.isTransaction) {
       return
     }
+    const force = options?.force === true
     this.measure()
+    // Memoize per commit so needsCheckpoint and truncateIfOversized share one stat check.
+    let oversizedChecked: boolean | undefined
+    const isOversized = (): boolean =>
+      (oversizedChecked ??= this.options.relief?.oversized(force) === true)
     // In a WAL file past its size limit even a few new frames must reach disk.
-    if (this.needsCheckpoint()) {
+    if (this.needsCheckpoint(isOversized)) {
       this.workers.ask(false)
     }
-    this.truncateIfOversized()
+    this.truncateIfOversized(isOversized)
     this.syncWriterCheckpoints()
   }
 
@@ -136,23 +141,20 @@ export class JournalCheckpointOwner {
     }
   }
 
-  private needsCheckpoint(): boolean {
-    return journalWalNeedsCheckpoint(
-      this.log,
-      this.checkpointed,
-      () => this.options.relief?.oversized() === true
-    )
+  private needsCheckpoint(isOversized: () => boolean): boolean {
+    return journalWalNeedsCheckpoint(this.log, this.checkpointed, isOversized)
   }
 
-  private truncateIfOversized(): void {
+  private truncateIfOversized(isOversized: () => boolean): void {
     if (this.stopped || this.closing || this.writer.isTransaction) {
       return
     }
     const { relief } = this.options
     if (
-      !relief?.oversized() ||
+      !relief ||
       this.unknown ||
-      this.log - this.checkpointed > JOURNAL_CHECKPOINT_FRAMES
+      this.log - this.checkpointed > JOURNAL_CHECKPOINT_FRAMES ||
+      !isOversized()
     ) {
       return
     }

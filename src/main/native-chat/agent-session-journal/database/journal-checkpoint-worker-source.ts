@@ -10,7 +10,7 @@ try {
   if (db.prepare('PRAGMA journal_mode').get().journal_mode !== 'wal') {
     throw new Error('chat journal is not in WAL mode');
   }
-  db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = ON;');
+  db.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = NORMAL; PRAGMA checkpoint_fullfsync = OFF;');
 } catch (error) {
   db.close();
   throw error;

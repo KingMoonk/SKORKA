@@ -56,6 +56,7 @@ let readOnly = true
 let fault: unknown
 let closing = false
 let scheduled = false
+let afterCommitScheduled = false
 const deferredIndexes = createJournalDeferredIndexController()
 const idleShrink = new SqliteIdleShrinkTimer()
 const queue = new JournalSqlWriterQueue()
@@ -80,7 +81,7 @@ async function open(): Promise<void> {
         relief: journalWalWriterRelief(db, workerData.filename)
       })
     }
-    batch = new JournalSqlBatch(db, checkpoint)
+    batch = new JournalSqlBatch(db, checkpoint, { deferAfterCommit: true })
     reply({ type: 'ready', readOnly })
     scheduleIdleShrink()
   } catch (error) {
@@ -126,7 +127,7 @@ port.on('message', (request: JournalSqlRequest) => {
         readOnly,
         () => closing || scheduled || queue.size > 0 || checkpoint?.oversized() === true,
         () => {
-          checkpoint?.afterCommit()
+          checkpoint?.afterCommit({ force: true })
           scheduleIdleShrink()
         }
       )
@@ -225,6 +226,7 @@ async function drain(): Promise<void> {
         }
       })
     }
+    scheduleAfterCommit()
   }
   for (const request of retried ? [] : pending) {
     clock.forget(request.id)
@@ -251,6 +253,20 @@ async function drain(): Promise<void> {
     }
   }
   scheduleNextDrain()
+}
+
+function scheduleAfterCommit(): void {
+  if (closing || afterCommitScheduled || !batch?.hasPendingAfterCommit) {
+    return
+  }
+  afterCommitScheduled = true
+  // Run after commit replies leave the worker so lazy checkpoint spawn and WAL checks do not add reply latency.
+  setImmediate(() => {
+    afterCommitScheduled = false
+    if (!closing) {
+      batch?.flushAfterCommit()
+    }
+  })
 }
 
 function scheduleIdleShrink(): void {

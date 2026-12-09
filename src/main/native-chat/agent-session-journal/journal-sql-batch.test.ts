@@ -272,3 +272,67 @@ it('keeps the full-database cause when SQLite rolls back the batch mid-command',
   )
   expect(db.prepare('SELECT id FROM writes').all()).toEqual([])
 })
+
+it('defers afterCommit for normal and full batches when requested, while running inline on retirement', async () => {
+  const { db } = fixture()
+  const events: string[] = []
+  const calls: ({ force?: boolean } | undefined)[] = []
+  const checkpoint = {
+    afterCommit: (options?: { force?: boolean }) => {
+      events.push(options?.force ? 'afterCommit:force' : 'afterCommit')
+      calls.push(options)
+    }
+  }
+  const batch = new JournalSqlBatch(db, checkpoint, { deferAfterCommit: true })
+
+  await batch.run([1], (id) => {
+    db.prepare('INSERT INTO writes VALUES (?, ?)').run(id, 'normal')
+    events.push('commit:normal')
+    return id
+  })
+  events.push('replied:normal')
+  expect(calls).toEqual([])
+  expect(batch.hasPendingAfterCommit).toBe(true)
+
+  batch.flushAfterCommit()
+  batch.flushAfterCommit()
+  expect(batch.hasPendingAfterCommit).toBe(false)
+  expect(calls).toEqual([undefined])
+
+  await batch.run(
+    [2],
+    (id) => {
+      db.prepare('INSERT INTO writes VALUES (?, ?)').run(id, 'full')
+      events.push('commit:full')
+      return id
+    },
+    'full'
+  )
+  events.push('replied:full')
+  expect(calls).toEqual([undefined])
+  expect(batch.hasPendingAfterCommit).toBe(true)
+  batch.flushAfterCommit()
+
+  await batch.run(
+    [3],
+    (id) => {
+      db.prepare('INSERT INTO writes VALUES (?, ?)').run(id, 'retirement')
+      events.push('commit:retirement')
+      return id
+    },
+    'retirement'
+  )
+  events.push('replied:retirement')
+  expect(batch.hasPendingAfterCommit).toBe(false)
+  expect(events).toEqual([
+    'commit:normal',
+    'replied:normal',
+    'afterCommit',
+    'commit:full',
+    'replied:full',
+    'afterCommit',
+    'commit:retirement',
+    'afterCommit:force',
+    'replied:retirement'
+  ])
+})

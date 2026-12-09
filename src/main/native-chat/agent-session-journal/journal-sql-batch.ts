@@ -36,16 +36,33 @@ function batchFailureMessage(cause: unknown): string {
 /** The worker passes a fixed drain boundary; callbacks and decoded state end with each SAVEPOINT. */
 export class JournalSqlBatch {
   private failure: unknown
+  private afterCommitPending = false
 
   constructor(
     private readonly db: Database.Database,
     private readonly checkpoint?: {
-      afterCommit(): void
+      afterCommit(options?: { force?: boolean }): void
+    },
+    private readonly options?: {
+      /** Defer non-retirement afterCommit so callers can reply before checkpoint bookkeeping. */
+      deferAfterCommit?: boolean
     }
   ) {}
 
   get fault(): unknown {
     return this.failure
+  }
+
+  get hasPendingAfterCommit(): boolean {
+    return this.afterCommitPending
+  }
+
+  flushAfterCommit(): void {
+    if (!this.afterCommitPending) {
+      return
+    }
+    this.afterCommitPending = false
+    this.checkpoint?.afterCommit()
   }
 
   /** Commands may await only microtasks: the worker owns the connection while one is open. */
@@ -138,7 +155,14 @@ export class JournalSqlBatch {
           this.failure = failed
         }
       }
-      this.checkpoint?.afterCommit()
+      if (durability === 'retirement') {
+        this.afterCommitPending = false
+        this.checkpoint?.afterCommit({ force: true })
+      } else if (this.options?.deferAfterCommit) {
+        this.afterCommitPending = true
+      } else {
+        this.checkpoint?.afterCommit()
+      }
     }
     if (failed) {
       throw failed
