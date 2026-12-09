@@ -82,7 +82,7 @@ export function useNativeChatTranscriptWindow({
     [slots]
   )
   const getItemKey = useCallback((index: number) => itemKeys[index] ?? index, [itemKeys])
-  const { rangeExtractor, virtualizerRef } = useNativeChatRangeExtractor(pinned)
+  const { rangeExtractor, virtualizerRef } = useNativeChatRangeExtractor(pinned, scrollRef)
 
   const scaledGapPx = NATIVE_CHAT_ROW_GAP_PX * typography.spacingScale
   const [jumpDrawnAboveState, setJumpDrawnAboveState] = useState<{

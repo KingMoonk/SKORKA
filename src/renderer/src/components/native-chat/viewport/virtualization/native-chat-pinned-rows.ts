@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -83,17 +84,28 @@ type NativeChatRangeVirtualizer = {
 }
 
 /** Pinned-set and tall-row scroll-bucket identity invalidate TanStack Virtual's cached mounted indexes as scrollOffset moves inside giant rows. */
-export function useNativeChatRangeExtractor(pinned: ReadonlySet<number>): {
+export function useNativeChatRangeExtractor(
+  pinned: ReadonlySet<number>,
+  scrollRef: RefObject<HTMLDivElement | null>
+): {
   rangeExtractor: (range: NativeChatWindowRange) => number[]
   virtualizerRef: MutableRefObject<NativeChatRangeVirtualizer | null>
 } {
   const virtualizerRef = useRef<NativeChatRangeVirtualizer | null>(null)
   const [scrollBucket, setScrollBucket] = useState(0)
-  const setScrollBucketRef = useRef(setScrollBucket)
-  useLayoutEffect(() => {
-    const next = nativeChatScrollBucket(virtualizerRef.current, NATIVE_CHAT_WINDOW_OVERSCAN_PX)
-    setScrollBucketRef.current((current) => (current === next ? current : next))
-  })
+  useEffect(() => {
+    const element = scrollRef.current
+    if (!element) {
+      return
+    }
+    const update = (): void => {
+      const next = nativeChatScrollBucket(virtualizerRef.current, NATIVE_CHAT_WINDOW_OVERSCAN_PX)
+      setScrollBucket((current) => (current === next ? current : next))
+    }
+    update()
+    element.addEventListener('scroll', update, { passive: true })
+    return () => element.removeEventListener('scroll', update)
+  }, [scrollRef])
   const rangeExtractor = useCallback(
     (range: NativeChatWindowRange) =>
       preserveScrollBucketIdentity(
