@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { z } from 'zod'
+import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
 import type { Server as HttpServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -176,66 +177,84 @@ export async function callPanel(tables: PluginWorkerApiTables, name: string, inp
   })
 }
 
-export const SendResult = z.object({
-  sent: z.boolean().optional(),
-  decision: z.string().optional(),
-  attachmentCount: z.number().optional()
-})
-export const InboxList = z.object({
-  messages: z.array(
-    z.object({
-      fromLogin: z.string().optional(),
-      kind: z.string().optional(),
-      delivery: z.string().optional()
-    })
-  )
-})
-export const TailnetRefresh = z.object({
-  state: z.string(),
-  self: z.object({ dnsName: z.string().optional() }).optional(),
-  peers: z.array(
-    z.object({
-      userLogin: z.string().optional(),
-      isSelfOwner: z.boolean().optional(),
-      online: z.boolean().optional()
-    })
-  )
-})
-export const DesignRequestResult = z.object({
-  ok: z.boolean().optional(),
-  thread: z.object({ id: z.string() }).optional()
-})
-export const DesignRead = z.object({
-  threads: z.array(
-    z.object({
-      id: z.string(),
-      status: z.string(),
-      decisionNote: z.string().optional(),
-      media: z.array(z.object({ kind: z.string(), mediaUrl: z.string() })).optional()
-    })
-  )
-})
-export const DesignDecide = z.object({ ok: z.boolean().optional() })
-export const BundledPluginIndex = z.object({
-  plugins: z.array(z.object({ pluginKey: z.string(), contentHash: z.string() }))
-})
-export const McpTools = z.object({
-  result: z.object({ tools: z.array(z.object({ name: z.string() })) })
-})
-export const McpDesignThread = z.object({
-  result: z.object({
-    structuredContent: z.object({
-      thread: z.object({ id: z.string(), status: z.string().optional() })
+export const SendResult = lazyZodSchema(() =>
+  z.object({
+    sent: z.boolean().optional(),
+    decision: z.string().optional(),
+    attachmentCount: z.number().optional()
+  })
+)
+export const InboxList = lazyZodSchema(() =>
+  z.object({
+    messages: z.array(
+      z.object({
+        fromLogin: z.string().optional(),
+        kind: z.string().optional(),
+        delivery: z.string().optional()
+      })
+    )
+  })
+)
+export const TailnetRefresh = lazyZodSchema(() =>
+  z.object({
+    state: z.string(),
+    self: z.object({ dnsName: z.string().optional() }).optional(),
+    peers: z.array(
+      z.object({
+        userLogin: z.string().optional(),
+        isSelfOwner: z.boolean().optional(),
+        online: z.boolean().optional()
+      })
+    )
+  })
+)
+export const DesignRequestResult = lazyZodSchema(() =>
+  z.object({
+    ok: z.boolean().optional(),
+    thread: z.object({ id: z.string() }).optional()
+  })
+)
+export const DesignRead = lazyZodSchema(() =>
+  z.object({
+    threads: z.array(
+      z.object({
+        id: z.string(),
+        status: z.string(),
+        decisionNote: z.string().optional(),
+        media: z.array(z.object({ kind: z.string(), mediaUrl: z.string() })).optional()
+      })
+    )
+  })
+)
+export const DesignDecide = lazyZodSchema(() => z.object({ ok: z.boolean().optional() }))
+export const BundledPluginIndex = lazyZodSchema(() =>
+  z.object({
+    plugins: z.array(z.object({ pluginKey: z.string(), contentHash: z.string() }))
+  })
+)
+export const McpTools = lazyZodSchema(() =>
+  z.object({
+    result: z.object({ tools: z.array(z.object({ name: z.string() })) })
+  })
+)
+export const McpDesignThread = lazyZodSchema(() =>
+  z.object({
+    result: z.object({
+      structuredContent: z.object({
+        thread: z.object({ id: z.string(), status: z.string().optional() })
+      })
     })
   })
-})
-export const McpDesignThreads = z.object({
-  result: z.object({
-    structuredContent: z.object({
-      threads: z.array(z.object({ title: z.string().optional() }))
+)
+export const McpDesignThreads = lazyZodSchema(() =>
+  z.object({
+    result: z.object({
+      structuredContent: z.object({
+        threads: z.array(z.object({ title: z.string().optional() }))
+      })
     })
   })
-})
+)
 
 export async function emitPeer(tables: PluginWorkerApiTables, payload: unknown) {
   const handlers = tables.events.get('peer.messageReceived')

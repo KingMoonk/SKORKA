@@ -45,16 +45,20 @@ function listeningPort(server: HttpServer): number {
   return address.port
 }
 
-function isIncomingMessage(value: object): value is IncomingMessage {
-  return 'method' in value && 'url' in value && 'headers' in value && 'socket' in value
+function isObj(value: unknown): value is object {
+  return typeof value === 'object' && value !== null
 }
 
-function isServerResponse(value: object): value is ServerResponse {
-  return 'writeHead' in value && 'write' in value && 'end' in value
+function isIncomingMessage(value: unknown): value is IncomingMessage {
+  return isObj(value) && ['method', 'url', 'headers', 'socket'].every((key) => key in value)
 }
 
-function isStructuredHost(value: object): value is StructuredAgentSessionHost {
-  return 'deps' in value && 'agentRunning' in value && 'send' in value
+function isServerResponse(value: unknown): value is ServerResponse {
+  return isObj(value) && 'writeHead' in value && 'write' in value && 'end' in value
+}
+
+function isStructuredHost(value: unknown): value is StructuredAgentSessionHost {
+  return isObj(value) && 'deps' in value && 'agentRunning' in value && 'send' in value
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -5,16 +5,31 @@ import { setActiveTailscaleTransport } from '../../runtime/tailscale/active-tail
 import type { TailscaleTransportProvider } from '../../runtime/tailscale/tailscale-transport-provider'
 import { BROTHER, BROTHER_IP, CHRIS, CHRIS_IP } from './skorka-skynet-plugin-harness'
 
-function isIncomingMessage(value: object): value is IncomingMessage {
-  return 'method' in value && 'url' in value && 'headers' in value && 'socket' in value
+function isIncomingMessage(value: unknown): value is IncomingMessage {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'method' in value &&
+    'url' in value &&
+    'headers' in value &&
+    'socket' in value
+  )
 }
 
-function isServerResponse(value: object): value is ServerResponse {
-  return 'writeHead' in value && 'write' in value && 'end' in value
+function isServerResponse(value: unknown): value is ServerResponse {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'writeHead' in value &&
+    'write' in value &&
+    'end' in value
+  )
 }
 
-function isTailscaleTransport(value: object): value is TailscaleTransportProvider {
-  return 'getStatus' in value && 'discoverPeers' in value
+function isTailscaleTransport(value: unknown): value is TailscaleTransportProvider {
+  return (
+    typeof value === 'object' && value !== null && 'getStatus' in value && 'discoverPeers' in value
+  )
 }
 
 export async function invokeHandler(

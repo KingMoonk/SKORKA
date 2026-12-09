@@ -78,8 +78,14 @@ if (!isHasher(packagedPluginTools)) {
 }
 const { hashPackagedPluginTree } = packagedPluginTools
 
-function isStructuredHost(value: object): value is StructuredAgentSessionHost {
-  return 'deps' in value && 'agentRunning' in value && 'send' in value
+function isStructuredHost(value: unknown): value is StructuredAgentSessionHost {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'deps' in value &&
+    'agentRunning' in value &&
+    'send' in value
+  )
 }
 
 afterEach(resetSkynetHarness)
