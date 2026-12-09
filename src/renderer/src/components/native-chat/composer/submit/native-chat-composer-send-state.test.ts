@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { nativeChatComposerSendState } from './native-chat-composer-send-state'
+import {
+  nativeChatComposerSendState,
+  nativeChatRunningTurnSendMode
+} from './native-chat-composer-send-state'
 import { dispatchNativeChatStructuredComposerText } from './native-chat-structured-composer-dispatch'
 import type { NativeChatStructuredComposerTransport } from './native-chat-structured-composer-transport'
 
@@ -75,6 +78,91 @@ describe('nativeChatComposerSendState', () => {
     )
     expect(clearing.sendButtonDisabled).toBe(true)
     expect(clearing.sendBlockedReason).toBe('Clearing this chat…')
+  })
+
+  it('names a native steer Steer and a queue-only provider Queue', () => {
+    const steering = nativeChatComposerSendState(
+      baseInput({
+        isWorking: true,
+        structuredTransport: {
+          ...baseInput().structuredTransport,
+          steerInterrupts: false,
+          sendFollowUp: { action: 'steer', offersChoice: true }
+        }
+      })
+    )
+    expect(steering.steerInterrupts).toBe(false)
+    expect(steering.alternateSend).toBe('queue')
+    expect(
+      nativeChatRunningTurnSendMode({
+        isWorking: true,
+        alternateSend: steering.alternateSend,
+        steerInterrupts: steering.steerInterrupts
+      })
+    ).toBe('steer')
+
+    const queueOnEnter = nativeChatComposerSendState(
+      baseInput({
+        isWorking: true,
+        structuredTransport: {
+          ...baseInput().structuredTransport,
+          steerInterrupts: false,
+          sendFollowUp: { action: 'queue', offersChoice: true }
+        }
+      })
+    )
+    expect(
+      nativeChatRunningTurnSendMode({
+        isWorking: true,
+        alternateSend: queueOnEnter.alternateSend,
+        steerInterrupts: false
+      })
+    ).toBe('queue')
+
+    const queueOnly = nativeChatComposerSendState(
+      baseInput({
+        isWorking: true,
+        structuredTransport: {
+          ...baseInput().structuredTransport,
+          steerInterrupts: true,
+          sendFollowUp: { action: 'steer', offersChoice: true }
+        }
+      })
+    )
+    expect(queueOnly.steerInterrupts).toBe(true)
+    expect(queueOnly.alternateSend).toBe('queue')
+    expect(
+      nativeChatRunningTurnSendMode({
+        isWorking: true,
+        alternateSend: queueOnly.alternateSend,
+        steerInterrupts: true
+      })
+    ).toBe('queue')
+    expect(
+      nativeChatRunningTurnSendMode({
+        isWorking: true,
+        alternateSend: 'steer',
+        steerInterrupts: true
+      })
+    ).toBe('queue')
+  })
+
+  it('labels only a session without a structured queue as interrupt', () => {
+    expect(
+      nativeChatRunningTurnSendMode({
+        isWorking: true,
+        steerInterrupts: false,
+        interruptOnly: true
+      })
+    ).toBe('interrupt')
+    expect(
+      nativeChatRunningTurnSendMode({
+        isWorking: true,
+        steerInterrupts: true,
+        interruptOnly: true,
+        plainSend: 'steer'
+      })
+    ).toBe('queue')
   })
 })
 

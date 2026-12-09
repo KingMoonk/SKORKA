@@ -1,7 +1,7 @@
 import { NativeChatComposerDraftNotSavedIcon } from '../../drafts/NativeChatComposerDraftNotSavedIcon'
 import { NativeChatRoomContext } from '../../native-chat-room-context'
 import { memo, useContext } from 'react'
-import { ArrowUp, CircleStop, CornerDownRight, ListEnd, Loader2, Save, Square } from 'lucide-react'
+import { ArrowUp, CornerDownRight, ListEnd, Loader2, Save, Square } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useTranslate } from '@/i18n/use-translate'
@@ -28,6 +28,11 @@ import { NativeChatContextUsageRing } from '../../usage/NativeChatContextUsageRi
 import type { NativeChatContextUsageSummary } from '../../../../../../shared/native-chat/native-chat-context-usage-summary'
 import type { NativeChatOptionPickerRequest } from '../../session/options/controls/native-chat-option-picker-request'
 import type { NativeChatSteerChordPreview } from '../../../../../../shared/native-chat/input/composer/use-native-chat-steer-chord-preview'
+import {
+  nativeChatComposerShownSendMode,
+  nativeChatRunningTurnLabel
+} from '../submit/native-chat-composer-send-state'
+import { NativeChatRunningTurnControls } from './NativeChatRunningTurnControls'
 
 export type NativeChatComposerActionsProps = {
   editSession?: { cancel: () => void; saveBlockedReason?: string }
@@ -43,7 +48,7 @@ export type NativeChatComposerActionsProps = {
   /** Storage refused this draft; it is held in memory only. */
   draftNotSaved?: boolean
   isWorking: boolean
-  /** The draft holds text or images: while the agent works, Send takes Stop's place. */
+  /** The draft holds text or images, so Send stays available while the agent works. */
   hasDraft?: boolean
   /** While the agent works: what Cmd/Ctrl+Enter would do instead of a plain send, when it differs. */
   alternateSend?: NativeChatFollowUpBehavior
@@ -58,7 +63,7 @@ export type NativeChatComposerActionsProps = {
   onSend: () => void
   /** Cmd/Ctrl is held: Send names, and a click runs, what Cmd/Ctrl+Enter would do. */
   steerPreview?: NativeChatSteerChordPreview | null
-  /** Sending into the running turn cancels it first: mid-turn steer previews read Interrupt & send. */
+  /** Steering is `queue`: Send reads Queue, and a steer control must not cancel the turn. */
   steerInterrupts?: boolean
   onSteerPreview?: () => void
   onStop?: () => void
@@ -122,7 +127,7 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
     snapshot: sessionOptionsSnapshot,
     focusComposer
   })
-  // Like Enter, a typed draft sends while the agent works; Esc still stops.
+  // An empty draft still stops; a typed one sends, and Stop stays its own button.
   const stops = isWorking && !hasDraft
   const handleCriticalAction = (event: React.MouseEvent<HTMLButtonElement>): void => {
     // Ignore a double-click’s second press after Send becomes Stop so it cannot cancel the newly started turn.
@@ -135,36 +140,38 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
       onSend()
     }
   }
+  const harnessQueues = harnessSwitch?.pickedTargetSelection !== undefined
+  // A PTY options surface, or none, is a session without a structured queue.
+  const shown = nativeChatComposerShownSendMode({
+    isWorking,
+    editing: editSession !== undefined,
+    steerInterrupts,
+    alternateSend,
+    harnessQueues,
+    interruptOnly:
+      !steerInterrupts &&
+      alternateSend === undefined &&
+      !harnessQueues &&
+      (sessionOptionsSurface === null || 'recordOutgoingCommand' in sessionOptionsSurface),
+    steerPreview,
+    sendDisabled
+  })
   const sendReason = stops ? null : (sendBlockedReason ?? null)
   const sendHint =
     sendReason ??
-    (!stops && alternateSend
-      ? alternateSend === 'steer'
-        ? steerInterrupts
-          ? t(
-              'components.native-chat.composer.alternateInterruptHint',
-              '{{shortcut}} to interrupt & send',
-              {
-                shortcut: getScreenSubmitShortcutLabel()
-              }
-            )
-          : t('components.native-chat.composer.alternateSteerHint', '{{shortcut}} to steer', {
-              shortcut: getScreenSubmitShortcutLabel()
-            })
-        : t('components.native-chat.composer.alternateQueueHint', '{{shortcut}} to queue', {
+    (!stops && alternateSend === 'steer' && !steerInterrupts
+      ? t('components.native-chat.composer.alternateSteerHint', '{{shortcut}} to steer', {
+          shortcut: getScreenSubmitShortcutLabel()
+        })
+      : !stops && alternateSend === 'queue' && !steerInterrupts
+        ? t('components.native-chat.composer.alternateQueueHint', '{{shortcut}} to queue', {
             shortcut: getScreenSubmitShortcutLabel()
           })
-      : null)
-  const interruptsPreview =
-    steerInterrupts && isWorking && (steerPreview === 'steer' || steerPreview === 'steer-queued')
-  const steerPreviewLabel =
-    steerPreview === 'queue'
-      ? t('components.native-chat.composer.previewQueue', 'Queue')
-      : interruptsPreview
-        ? t('components.native-chat.queuedMessages.interrupt', 'Interrupt & send')
-        : steerPreview === 'steer'
-          ? t('components.native-chat.composer.previewSteer', 'Steer')
-          : t('components.native-chat.composer.previewSteerQueued', 'Steer queued')
+        : null)
+  const previewCopy = nativeChatRunningTurnLabel(steerPreview)
+  const steerPreviewLabel = previewCopy ? t(previewCopy[0], previewCopy[1]) : ''
+  const runningCopy = nativeChatRunningTurnLabel(shown.mode)
+  const runningLabel = runningCopy ? t(runningCopy[0], runningCopy[1]) : null
   const sendButton = editSession ? (
     <Button
       type="button"
@@ -320,7 +327,38 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
       focusComposer={focusComposer}
       right={right}
       primary={
-        steerPreview && !editSession && (steerPreview === 'steer-queued' || !sendDisabled) ? (
+        shown.mode && runningLabel ? (
+          <NativeChatRunningTurnControls
+            mode={shown.mode === 'steer-queued' ? 'steer' : shown.mode}
+            label={runningLabel}
+            hint={sendHint}
+            pending={sendPending}
+            disabled={shown.mode === 'steer-queued' ? false : !hasDraft || sendDisabled}
+            blockedReason={sendReason}
+            preview={shown.chord ? steerPreview : null}
+            stopping={isStopping}
+            stopLabel={
+              isStopping
+                ? t('components.native-chat.status.stopping', 'Stopping…')
+                : t('components.native-chat.stop', 'Stop the agent')
+            }
+            onStop={onStop}
+            focusComposer={focusComposer}
+            onClick={(event) => {
+              if (event.detail > 1) {
+                return
+              }
+              if (shown.chord) {
+                onSteerPreview?.()
+              } else {
+                onSend()
+              }
+            }}
+          />
+        ) : steerPreview &&
+          !editSession &&
+          !shown.interruptChord &&
+          (steerPreview === 'steer-queued' || !sendDisabled) ? (
           <NativeChatComposerPrimaryButton
             data-native-chat-steer-preview={steerPreview}
             aria-label={steerPreviewLabel}
@@ -333,8 +371,6 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
           >
             {steerPreview === 'queue' ? (
               <ListEnd className="size-4" />
-            ) : interruptsPreview ? (
-              <CircleStop className="size-4" />
             ) : (
               <CornerDownRight className="size-4" />
             )}

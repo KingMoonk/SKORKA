@@ -10,6 +10,97 @@ import {
 import type { Translate } from '../../../../i18n/use-translate'
 import { translate } from '@/i18n/i18n'
 
+/** What a plain Send does while a turn is running. */
+export type NativeChatRunningTurnSendMode = 'steer' | 'queue' | 'interrupt'
+
+/** A `queue` provider stays Queue: labeling that steer Interrupt would offer a cancel. */
+export function nativeChatRunningTurnSendMode(input: {
+  isWorking: boolean
+  /** What the chord would do when it differs from a plain send. */
+  alternateSend?: NativeChatFollowUpBehavior
+  /** Provider steering is `queue`: a mid-turn steer cancels the turn. */
+  steerInterrupts: boolean
+  /** No structured follow-up host, such as a TUI session. */
+  interruptOnly?: boolean
+  /** Plain send when the chord would not differ, such as a waiting command. */
+  plainSend?: NativeChatFollowUpBehavior
+}): NativeChatRunningTurnSendMode | null {
+  if (!input.isWorking) {
+    return null
+  }
+  // The chord steers only when a plain send queues.
+  if (input.alternateSend === 'steer' || input.plainSend === 'queue') {
+    return 'queue'
+  }
+  // Plain send steers. Native inject is Steer; a queue capability must not read Interrupt.
+  if (input.alternateSend === 'queue' || input.plainSend === 'steer') {
+    return input.steerInterrupts ? 'queue' : 'steer'
+  }
+  if (input.steerInterrupts) {
+    return 'queue'
+  }
+  return input.interruptOnly ? 'interrupt' : 'steer'
+}
+
+const RUNNING_TURN_LABELS = {
+  queue: ['components.native-chat.composer.previewQueue', 'Queue'],
+  steer: ['components.native-chat.composer.previewSteer', 'Steer'],
+  interrupt: ['components.native-chat.composer.previewInterrupt', 'Interrupt'],
+  'steer-queued': ['components.native-chat.composer.previewSteerQueued', 'Steer queued']
+} as const
+
+/** Catalog key and English fallback for a running-turn send label. */
+export function nativeChatRunningTurnLabel(
+  mode: NativeChatRunningTurnSendMode | 'steer-queued' | null | undefined
+): readonly [string, string] | null {
+  return mode ? RUNNING_TURN_LABELS[mode] : null
+}
+
+/** The label on Send while a turn runs, hiding a queue provider's cancelling chord. */
+export function nativeChatComposerShownSendMode(input: {
+  isWorking: boolean
+  editing: boolean
+  steerInterrupts: boolean
+  alternateSend?: NativeChatFollowUpBehavior
+  harnessQueues: boolean
+  interruptOnly: boolean
+  steerPreview: NativeChatFollowUpBehavior | 'steer-queued' | null
+  sendDisabled: boolean
+}): {
+  mode: NativeChatRunningTurnSendMode | 'steer-queued' | null
+  chord: boolean
+  interruptChord: boolean
+} {
+  const running =
+    input.isWorking && !input.editing
+      ? nativeChatRunningTurnSendMode({
+          isWorking: true,
+          alternateSend: input.harnessQueues ? 'steer' : input.alternateSend,
+          steerInterrupts: input.steerInterrupts,
+          interruptOnly: input.interruptOnly
+        })
+      : null
+  // A queue provider's steer chord cancels the turn, so the resting Queue label stays.
+  const interruptChord =
+    input.isWorking &&
+    input.steerInterrupts &&
+    (input.steerPreview === 'steer' || input.steerPreview === 'steer-queued')
+  const chord =
+    running !== null &&
+    input.steerPreview !== null &&
+    !interruptChord &&
+    (input.steerPreview === 'steer-queued' || !input.sendDisabled)
+  const mode =
+    running === null
+      ? null
+      : !chord || input.steerPreview === null
+        ? running
+        : input.steerPreview === 'steer'
+          ? 'steer'
+          : input.steerPreview
+  return { mode, chord, interruptChord }
+}
+
 export type NativeChatComposerSendState = {
   /** Why Send is disabled, when the user can do something about it. */
   sendBlockedReason: string | null
@@ -17,14 +108,14 @@ export type NativeChatComposerSendState = {
   sendHeld: boolean
   /** This draft's Send was taken and is still going out (its side chat opening): Send shows it. */
   sendPending: boolean
-  /** The draft holds text or images: while the agent works, Send takes Stop's place. */
+  /** The draft holds text or images, so a running turn can still take a send. */
   hasDraft: boolean
   sendButtonDisabled: boolean
   /** While the agent works: what Cmd/Ctrl+Enter would do instead of a plain send, when it differs. */
   alternateSend: NativeChatFollowUpBehavior | undefined
   /** Cmd/Ctrl+Enter on an empty composer sends the head queued card now: into the running turn, or with none running (a paused queue after Stop), as its own. */
   chordSteersHead: boolean
-  /** Mid-turn sends cancel the running turn first: steer hints and previews read Interrupt & send. */
+  /** Steering is `queue`: a mid-turn steer would cancel, so the send mode stays Queue. */
   steerInterrupts: boolean
   /** The agent's guess at the next prompt, shown in place of the placeholder of an empty, idle composer. */
   promptSuggestion: string | undefined

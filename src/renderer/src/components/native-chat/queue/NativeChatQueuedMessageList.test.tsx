@@ -244,7 +244,7 @@ it('gives every queued row its own Steer at rest, with Edit and Delete hidden un
   const rows = screen.getAllByRole('listitem')
   expect(rows).toHaveLength(3)
   rows.forEach((row, index) => {
-    const steer = within(row).getByRole('button', { name: 'Steer' })
+    const steer = within(row).getByRole('button', { name: 'Steer now' })
     expect(hiddenAtRest(steer)).toBe(false)
     expect(hiddenAtRest(within(row).getByRole('button', { name: 'Edit message' }))).toBe(true)
     expect(hiddenAtRest(within(row).getByRole('button', { name: 'Delete' }))).toBe(true)

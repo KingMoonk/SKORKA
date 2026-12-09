@@ -28,7 +28,7 @@ export function structuredAgentAcceptsImages(
   )
 }
 
-/** Whether a mid-turn send cancels the running turn: live session report first, else host's registered capability. */
+/** True when steering is `queue`: a steer cancels, so controls queue instead of interrupting. */
 export function structuredAgentSteerInterrupts(
   record: AgentSessionRegisteredAgent | undefined,
   reported?: AgentSessionCapabilities['steering']

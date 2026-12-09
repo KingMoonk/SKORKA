@@ -7,7 +7,7 @@ import {
   type QueuedMessageSendNowAction
 } from '../../../../../shared/agent-session/view/queued-message-send-now-action'
 
-/** Steer's, Interrupt's or Send's label and tooltip (`queuedMessageCardSendNowAction`). */
+/** Steer's, or Send's, label and tooltip. A queue-only provider returns null and stays queued. */
 export function queuedMessageCardSendNow(
   card: Pick<QueuedMessageCard, 'hold' | 'command' | 'targetsOtherAgent'>,
   agentWorking: boolean,
@@ -42,7 +42,7 @@ export function queuedMessageCardSendNow(
   }
   return {
     action,
-    label: t('components.native-chat.queuedMessages.steer', 'Steer'),
+    label: t('components.native-chat.queuedMessages.steerNow', 'Steer now'),
     hint: t(
       'components.native-chat.queuedMessages.steerHint',
       'Send now, while the agent keeps working'

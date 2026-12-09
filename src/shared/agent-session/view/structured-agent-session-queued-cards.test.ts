@@ -40,7 +40,7 @@ it('projects switchesTo across queued cards, keeps same-agent cards steerable af
   expect(cards.map((card) => card.waitsForAgent)).toEqual([undefined, true, undefined])
   expect(queuedMessageCardSendNowAction(cards[1]!, true, false)).toBeNull()
   expect(queuedMessageCardSendNowAction(cards[2]!, true, false)).toBe('steer')
-  expect(queuedMessageCardSendNowAction(cards[2]!, true, true)).toBe('interrupt')
+  expect(queuedMessageCardSendNowAction(cards[2]!, true, true)).toBeNull()
   expect(queuedAgentSwitch(cards)).toEqual({ agent: 'codex', messageId: 'm2' })
 })
 
@@ -101,5 +101,5 @@ it('omits busy send-now action on cross-agent cards while keeping idle Send and 
 
   const sameAgentAfterSwitch = { hold: 'turn' as const, switchesTo: 'claude' }
   expect(queuedMessageCardSendNowAction(sameAgentAfterSwitch, true, false)).toBe('steer')
-  expect(queuedMessageCardSendNowAction(sameAgentAfterSwitch, true, true)).toBe('interrupt')
+  expect(queuedMessageCardSendNowAction(sameAgentAfterSwitch, true, true)).toBeNull()
 })
