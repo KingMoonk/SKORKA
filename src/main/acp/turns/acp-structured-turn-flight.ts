@@ -54,7 +54,8 @@ export class AcpTurnFlight {
       this.ctx.stopCancel() === null &&
       !this.ctx.steerCancel.isCancelled(this.active.send) &&
       !this.ctx.isPreparingSteers() &&
-      !this.ctx.isEnded()
+      !this.ctx.isEnded() &&
+      !this.ctx.deps.hasOpenRequests?.()
     )
   }
 
@@ -130,16 +131,11 @@ export class AcpTurnFlight {
   }
 
   private send(entry: AcpInFlightTurn, promptId: string, earlier?: AcpEarlierPromptAnswer): void {
-    sendAcpTurnPrompt(
-      this.ctx.deps,
-      entry,
-      promptId,
-      {
-        onResult: (result) => this.onResult(entry, result),
-        onError: (error) => this.onError(entry, error)
-      },
-      earlier
-    )
+    const handlers = {
+      onResult: (result: PromptResponse) => this.onResult(entry, result),
+      onError: (error: unknown) => this.onError(entry, error)
+    }
+    sendAcpTurnPrompt(this.ctx.deps, entry, promptId, handlers, earlier)
   }
 
   private advanceActive(entry: AcpInFlightTurn): void {
@@ -243,6 +239,12 @@ export class AcpTurnFlight {
       return
     }
     this.steering = null
+    if (this.ctx.deps.dialect?.promptSteerBlocked?.(error) && this.ctx.requeueSteer) {
+      // Wait for the active turn boundary instead of cancelling or rejecting while blocked on a request.
+      this.ctx.requeueSteer(entry.send)
+      this.releaseHeldAnswer()
+      return
+    }
     rejectAcpPreOpenSend(this.ctx.deps, this.ctx.sink, entry.send.clientMessageId, error)
     if (
       this.ctx.deps.lane.translator.sessionLost(error) &&

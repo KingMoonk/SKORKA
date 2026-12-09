@@ -283,6 +283,11 @@ export const ANTIGRAVITY_ACP_DIALECT: AcpDialect = {
   gluesTextBlocks: true,
   // agy acp yields an active prompt on a concurrent session/prompt without cancelling background work.
   promptSteers: true,
+  // agy rejects concurrent session/prompt while blocked on a permission or question card.
+  promptSteerBlocked: (error) =>
+    `${error.message}\n${acpErrorDataWords(error.data) ?? ''}`.includes(
+      'waiting for a permission or question answer'
+    ),
   // agy's compaction usage_update carries the summarization call's pre-compaction total.
   compactionUsageIsStale: true,
   structuredPlanTasks: true,

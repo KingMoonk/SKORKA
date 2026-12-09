@@ -30,8 +30,6 @@ export class AcpStructuredTurns {
   readonly steerCancel: AcpSteerCancel<Send>
   private readonly steers: AcpPendingSteers
   private readonly flight: AcpTurnFlight
-  /** Mail and a person's Steer join a running prompt via steering extension or concurrent prompt instead of cancelling. */
-  readonly steersMail: boolean
   private readonly idleWaiters = new AcpTurnIdleWaiters()
   private ended = false
   private stopAt: number | null = null
@@ -40,7 +38,6 @@ export class AcpStructuredTurns {
   private withdrawals = 0
 
   constructor(private readonly deps: AcpStructuredTurnsDeps) {
-    this.steersMail = deps.steeringSessionId !== undefined || deps.dialect?.promptSteers === true
     this.steerCancel = new AcpSteerCancel(deps, () => this.holdsSteers)
     const joinableTurn = () =>
       this.flight.active && this.acceptsRequests
@@ -79,6 +76,7 @@ export class AcpStructuredTurns {
         this.stopCancel = null
       },
       advanceSteers: () => this.steers.advance(),
+      requeueSteer: (send) => this.steers.requeue(send),
       notifyIdle: () => this.notifyIdle()
     })
     if (deps.dialect?.promptSteers) {
@@ -104,6 +102,11 @@ export class AcpStructuredTurns {
       entry !== null &&
       (this.flight.active === entry || this.flight.steering === entry) &&
       !this.ended
+  }
+
+  /** Mail and a person's Steer join a running prompt via steering extension or concurrent prompt instead of cancelling. */
+  get steersMail(): boolean {
+    return this.deps.dialect?.promptSteers === true || this.steers.canInject
   }
 
   get running(): boolean {

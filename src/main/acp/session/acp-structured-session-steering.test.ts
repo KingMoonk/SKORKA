@@ -40,14 +40,14 @@ afterEach(async () => {
 
 async function openChat(
   meta: unknown,
-  provider: 'omp' | 'cursor' = 'omp',
+  provider: 'omp' | 'cursor' | 'opencode' = 'omp',
   options: {
     dialect?: AcpDialect
     stopGraceMs?: number
     onClose?: (child: FakeAcpChild) => Promise<boolean>
   } = {}
 ) {
-  const base = provider === 'omp' ? acpLaunchSpecFor('omp')! : CURSOR_LAUNCH_SPEC
+  const base = provider === 'cursor' ? CURSOR_LAUNCH_SPEC : acpLaunchSpecFor(provider)!
   const spec = {
     ...base,
     ...(options.dialect ? { dialect: options.dialect } : {}),
@@ -119,10 +119,13 @@ async function openChat(
       provider,
       agent: provider,
       providerHandle: undefined,
-      accountHome: {
-        variable: provider === 'omp' ? 'PI_CODING_AGENT_DIR' : 'CURSOR_CONFIG_DIR',
-        path: join(tmpdir(), 'agent-account')
-      }
+      accountHome:
+        provider === 'opencode'
+          ? { kind: 'opencode' as const, locator: { kind: 'unmanaged' as const } }
+          : {
+              variable: provider === 'omp' ? 'PI_CODING_AGENT_DIR' : 'CURSOR_CONFIG_DIR',
+              path: join(tmpdir(), 'agent-account')
+            }
     },
     hostDeps: { agents, adapter: router }
   })
@@ -136,7 +139,7 @@ async function openChat(
     const frames = () => target.frames.filter((frame) => frame.method === method)
     await vi.waitFor(
       () => expect(frames(), JSON.stringify(target.frames)).toHaveLength(index + 1),
-      timeout ? { timeout } : undefined
+      { timeout: timeout ?? 5_000 }
     )
     return frames()[index]!
   }
@@ -342,34 +345,34 @@ describe('ACP orchestration mail steering', () => {
     expect(chat.methods()).toEqual([PROMPT, EXTENSION, PROMPT])
   })
 
-  it('keeps a Steer of waiting mail cancelling the turn when the agent has no steering extension', async () => {
+  it('queues a Steer of waiting mail without cancelling the turn when the agent has no steering extension', async () => {
     const chat = await openChat(undefined)
     const draft = await chat.mail()
     expect(await chat.rig.sendNow(draft)).toMatchObject({ ok: true })
-    await chat.request(CANCEL)
-    await chat.finish('cancelled')
+    await tick()
+    expect(chat.methods()).toEqual([PROMPT])
+    await chat.finish('end_turn')
     const next = await chat.request(PROMPT, 1)
     expect(next.params).toEqual({ sessionId: SESSION, prompt: [{ type: 'text', text: MAIL_TEXT }] })
     chat.agent.reply(next, { stopReason: 'end_turn' })
     await eventually(async () => {
       expect(await chat.submissions(draft)).toMatchObject([{ dispatchState: 'accepted' }])
     })
-    expect(chat.methods()).toEqual([PROMPT, CANCEL, PROMPT])
-    // Cut short only to take the waiting message: a cancellation that reports no stop.
-    const [steered, answered] = await chat.endedTurns(2)
-    expect(steered).toMatchObject({ outcome: 'cancellation', steered: true })
+    expect(chat.methods()).toEqual([PROMPT, PROMPT])
+    const [firstTurn, answered] = await chat.endedTurns(2)
+    expect(firstTurn).toMatchObject({ outcome: 'success' })
+    expect(firstTurn).not.toHaveProperty('steered')
     expect(answered).toMatchObject({ outcome: 'success' })
-    expect(answered).not.toHaveProperty('steered')
   })
 
   it('keeps a Stop while a message waits a stop', async () => {
     const chat = await openChat(undefined)
     const draft = await chat.mail()
     expect(await chat.rig.sendNow(draft)).toMatchObject({ ok: true })
-    await chat.request(CANCEL)
+    await tick()
+    expect(chat.methods()).toEqual([PROMPT])
     const stopped = chat.rig.stop()
-    // Stop's own cancel: the agent answers the prompt only after it.
-    await chat.request(CANCEL, 1)
+    await chat.request(CANCEL)
     chat.agent.reply(chat.first, { stopReason: 'cancelled' })
     expect(await stopped).toMatchObject({ ok: true })
     const [turn] = await chat.endedTurns(1)
@@ -419,126 +422,61 @@ describe('ACP orchestration mail steering', () => {
   })
 
   it.each([
-    {
-      label: 'queued-card',
-      submit: async (rig: Awaited<ReturnType<typeof openChat>>['rig'], text: string) => {
-        const sent = await rig.send(text, 'queue-if-active').result
-        if (!sent.ok || !('queued' in sent.value)) {
-          throw new Error('expected queued draft')
-        }
-        expect(await rig.sendNow(sent.value.queued.messageId)).toMatchObject({ ok: true })
-        return sent.value.queued.messageId
-      }
-    },
-    {
-      label: 'composer-steer',
-      submit: async (rig: Awaited<ReturnType<typeof openChat>>['rig'], text: string) => {
-        const sent = await rig.send(text).result
-        if (!sent.ok || !('queued' in sent.value)) {
-          throw new Error('expected queued draft')
-        }
-        return sent.value.queued.messageId
-      }
-    }
+    { provider: 'cursor' as const, label: 'queued-card' as const },
+    { provider: 'cursor' as const, label: 'composer-steer' as const },
+    { provider: 'opencode' as const, label: 'queued-card' as const },
+    { provider: 'opencode' as const, label: 'composer-steer' as const }
   ])(
-    'recycles an unresponsive child and delivers a $label steer when session/cancel is ignored',
-    async ({ submit }) => {
-      let notifyCloseStarted!: () => void
-      const closeStarted = new Promise<void>((resolve) => {
-        notifyCloseStarted = resolve
-      })
-      let releaseClose!: () => void
-      const closeGate = new Promise<void>((resolve) => {
-        releaseClose = resolve
-      })
-      const chat = await openChat(undefined, 'cursor', {
-        stopGraceMs: 25,
-        onClose: async (child) => {
-          notifyCloseStarted()
-          await closeGate
-          child.exit()
-          return true
+    'queues a $provider $label steer with 0 session/cancel frames and delivers after turn end',
+    async ({ provider, label }) => {
+      const chat = await openChat(undefined, provider)
+      const followUp = `Continue on ${provider} (${label}).`
+      let draft: string
+      if (label === 'queued-card') {
+        const sent = await chat.rig.send(followUp, 'queue-if-active').result
+        if (!sent.ok || !('queued' in sent.value)) {
+          throw new Error('expected queued draft')
         }
-      })
-      for (const update of [
-        { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } },
-        { sessionUpdate: 'usage_update', used: 120, size: 1000 }
-      ]) {
-        chat.agent.notify('session/update', { sessionId: SESSION, update })
+        expect(await chat.rig.sendNow(sent.value.queued.messageId)).toMatchObject({ ok: true })
+        draft = sent.value.queued.messageId
+      } else {
+        const sent = await chat.rig.send(followUp).result
+        if (!sent.ok || !('queued' in sent.value)) {
+          throw new Error('expected queued draft')
+        }
+        draft = sent.value.queued.messageId
       }
-      const followUp = 'Continue with the next step.'
-      const draft = await submit(chat.rig, followUp)
-      await chat.request(CANCEL)
-      await closeStarted
-      expect(chat.agentsList).toHaveLength(1)
-      expect(await chat.submissions(draft)).toMatchObject([{ dispatchState: 'pending' }])
-      releaseClose()
-      await vi.waitFor(() => expect(chat.agentsList).toHaveLength(2))
-      const second = chat.agentsList[1]!
-      await chat.request('session/resume', 0, second)
-      const secondPrompt = await chat.request(PROMPT, 0, second)
-      expect(secondPrompt.params).toEqual({
+      await tick()
+      expect(chat.methods()).toEqual([PROMPT])
+
+      await chat.finish('end_turn')
+      const next = await chat.request(PROMPT, 1)
+      expect(next.params).toEqual({
         sessionId: SESSION,
         prompt: [{ type: 'text', text: followUp }]
       })
-      second.reply(secondPrompt, { stopReason: 'end_turn' })
+      chat.agent.reply(next, { stopReason: 'end_turn' })
       await eventually(async () => {
-        expect(await chat.submissions(draft)).toMatchObject([
-          {
-            dispatchState: 'rejected',
-            rejection: { kind: 'notDelivered', neverReachedAgent: true }
-          },
-          { dispatchState: 'accepted' }
-        ])
+        expect(await chat.submissions(draft)).toMatchObject([{ dispatchState: 'accepted' }])
       })
-      const history = await chat.rig.host.history({
-        sessionId: HOST_TEST_SESSION,
-        direction: 'tail'
-      })
-      expect(history.ok && history.page.items).toContainEqual(
-        expect.objectContaining({
-          body: expect.objectContaining({
-            kind: 'turn',
-            userItemId: agentJournalSubmissionKey(chat.send.id),
-            state: 'interrupted'
-          })
-        })
-      )
-      expect(
-        history.ok &&
-          history.page.items.some(
-            (item) =>
-              item.body.kind === 'status' &&
-              item.body.tone === 'error' &&
-              item.body.failure?.kind === 'providerExited'
-          )
-      ).toBe(false)
+      expect(chat.methods()).toEqual([PROMPT, PROMPT])
     }
   )
 
-  it('settles held steers as failed instead of wedging when recycle close rejects', async () => {
-    let failed = false
-    const chat = await openChat(undefined, 'cursor', {
-      stopGraceMs: 20,
-      onClose: async (child) => {
-        if (!failed) {
-          failed = true
-          throw new Error('kill failed')
-        }
-        child.exit()
-        return true
-      }
-    })
-    const queued = await chat.rig.send('Follow up while close fails.', 'queue-if-active').result
-    const draft = queued.ok && 'queued' in queued.value ? queued.value.queued.messageId : ''
-    expect(await chat.rig.sendNow(draft)).toMatchObject({ ok: true })
+  it('keeps explicit Stop sending session/cancel on an unsupported provider while a steer waits', async () => {
+    const chat = await openChat(undefined, 'cursor')
+    const sent = await chat.rig.send('Queued steer on cursor.').result
+    if (!sent.ok || !('queued' in sent.value)) {
+      throw new Error('expected queued draft')
+    }
+    await tick()
+    expect(chat.methods()).toEqual([PROMPT])
+
+    const stopped = chat.rig.stop()
     await chat.request(CANCEL)
-    await eventually(async () => {
-      expect(await chat.submissions(draft)).toMatchObject([
-        { dispatchState: 'rejected', rejection: { kind: 'providerExited' } }
-      ])
-    })
-    expect(chat.agentsList).toHaveLength(1)
+    chat.agent.reply(chat.first, { stopReason: 'cancelled' })
+    expect(await stopped).toMatchObject({ ok: true })
+    expect(chat.methods()).toEqual([PROMPT, CANCEL])
   })
 })
 
@@ -720,23 +658,22 @@ describe('OMP human steering', () => {
   )
 
   it.each(['unsupported', 'failed', 'rpc-error'] as const)(
-    'cancels and sends the original Steer once when steering is %s',
+    'queues without cancelling and sends the original Steer after turn end when steering is %s',
     async (outcome) => {
       const supported = outcome !== 'unsupported'
       const chat = await openChat(supported ? STEERING : undefined)
-      const text = 'Use the previous Steer behavior if needed.'
+      const text = 'Queue without interrupting the running turn.'
       const draft = await steerCard(chat, text)
       if (outcome === 'failed') {
         chat.agent.reply(await chat.request(EXTENSION), { outcome: 'failed' })
       } else if (outcome === 'rpc-error') {
         chat.agent.fail(await chat.request(EXTENSION), -32601, 'Method not found')
       }
-      await chat.request(CANCEL)
-      await chat.finish('cancelled')
+      await tick()
+      expect(chat.methods()).toEqual(supported ? [PROMPT, EXTENSION] : [PROMPT])
+      await chat.finish('end_turn')
       await finishSecondPrompt(chat, draft, text)
-      expect(chat.methods()).toEqual(
-        supported ? [PROMPT, EXTENSION, CANCEL, PROMPT] : [PROMPT, CANCEL, PROMPT]
-      )
+      expect(chat.methods()).toEqual(supported ? [PROMPT, EXTENSION, PROMPT] : [PROMPT, PROMPT])
     }
   )
 

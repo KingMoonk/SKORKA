@@ -579,28 +579,29 @@ describe('ACP close wind-down vs person Stop turn verdicts', () => {
     ])
   })
 
-  it('keeps ACP cancel-steer steered with no Stopped line', async () => {
+  it('queues an unsupported ACP provider steer without session/cancel or Stopped line', async () => {
     const chat = await openChat({ provider: 'cursor' })
     const first = chat.sendSlack('First task.', 'd-steer-1')
     expect(await first.result).toMatchObject({ ok: true })
-    await chat.request(PROMPT, 0)
+    const firstPrompt = await chat.request(PROMPT, 0)
     await eventually(async () => {
       expect(await chat.turns()).toMatchObject([{ state: 'running' }])
     })
 
     const second = chat.sendSlack('Actually do this instead.', 'd-steer-2')
     expect(await second.result).toMatchObject({ ok: true })
-    await chat.request(CANCEL)
+    expect(chat.agents[0]!.frames.filter((frame) => frame.method === CANCEL)).toHaveLength(0)
+
+    chat.agents[0]!.reply(firstPrompt, { stopReason: 'end_turn' })
     const secondPrompt = await chat.request(PROMPT, 1)
     chat.agents[0]!.reply(secondPrompt, { stopReason: 'end_turn' })
     await eventually(async () => {
       expect(await chat.turns()).toMatchObject([
-        { state: 'interrupted', outcome: 'cancellation', steered: true },
+        { state: 'completed', outcome: 'success' },
         { state: 'completed', outcome: 'success' }
       ])
     })
-    const [steeredTurn] = await chat.turns()
-    expect(replyOutcomeOf(steeredTurn!)).toEqual({ outcome: 'unattributed' })
+    expect(chat.agents[0]!.frames.filter((frame) => frame.method === CANCEL)).toHaveLength(0)
   })
 
   it('keeps a mid-turn permission-mode switch cancellation unchanged', async () => {

@@ -25,6 +25,7 @@ import type { AcpLoadHistoryFrame } from '../../history/acp-history-replay'
 import { acpAgentName } from '../acp-structured-agent-definitions'
 import { settleAcpSessionMigration } from '../../launch/acp-session-store-migration'
 import { probeAcpChildStops } from '../../turns/acp-structured-child-stop'
+import { resolveAcpSteeringSessionId } from '../../turns/acp-pending-steers'
 import type { AcpStructuredConnection } from '../../process/acp-structured-connection'
 import type { AcpStructuredLane } from '../../journal/acp-structured-lane'
 import type { AcpStructuredLaunch } from '../../launch/acp-structured-launch-resolution'
@@ -247,7 +248,10 @@ export async function initializeAcpStructuredSession(
     )
     assertStarting()
   }
-  const childStops = await probeAcpChildStops(connection, spec.dialect, initialized)
+  const [childStops, steeringSessionId] = await Promise.all([
+    probeAcpChildStops(connection, spec.dialect, initialized),
+    resolveAcpSteeringSessionId(connection, spec.dialect, initialized, started.sessionId)
+  ])
   assertStarting()
   liveLane.apply(liveLane.translator.contextModels(started.response.models, now()))
   const deferredPermission = await applyAcpHandshakePermissionMode({
@@ -263,16 +267,15 @@ export async function initializeAcpStructuredSession(
   })
   const { link, resumeCursor } = await completeAcpHandshakeLink(input, started, takeover)
   assertStarting()
-  const reading = liveLane
   child.unbindReadingControl = acquire.events?.bindReadingControl?.(
-    createAcpReadingControl(connection, reading, input.lanes.setReadingPaused)
+    createAcpReadingControl(connection, liveLane, input.lanes.setReadingPaused)
   )
   if (connection.exited || connection.closed) {
     throw new Error(connection.stderrTail() || `${spec.command} exited while starting`)
   }
   const warnings = acpStartWarningRows(launch, takeover, initialized, started.sessionId)
   if (warnings.length > 0) {
-    reading.apply(warnings)
+    liveLane.apply(warnings)
   }
   assertStarting()
   child.resumed = started.kind !== 'new'
@@ -280,10 +283,11 @@ export async function initializeAcpStructuredSession(
   child.lane = liveLane
   bindAcpResumeCursor(child, deps, resumeCursor)
   child.turns = new AcpStructuredTurns({
-    steeringSessionId: spec.dialect.sessionSteering?.(initialized) ? started.sessionId : undefined,
+    steeringSessionId,
     connection,
     withdrawRequests: () => prompts.withdrawAll(),
     withdrawPromptRequests: (clientMessageId) => prompts.withdrawPrompt(clientMessageId),
+    hasOpenRequests: () => prompts.size > 0,
     lane: liveLane,
     agentName,
     dialect: spec.dialect,
@@ -304,9 +308,6 @@ export async function initializeAcpStructuredSession(
     input.poisoned?.clear(resume.sessionId)
   }
   spec.onAuthObserved?.(true, { ...launch, authSnapshot })
-  return {
-    link,
-    reportedOptions: options.observedCurrent(child.permissionModes),
-    catalogListing: options.startListing()
-  }
+  const reportedOptions = options.observedCurrent(child.permissionModes)
+  return { link, reportedOptions, catalogListing: options.startListing() }
 }

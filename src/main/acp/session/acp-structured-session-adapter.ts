@@ -289,10 +289,11 @@ export class AcpStructuredSessionAdapter implements SessionAdapter {
 
   steeringMode: SessionAdapter['steeringMode'] = (sessionId) => {
     const session = this.children.sessions.get(sessionId)
-    // One mail at a time: the host keeps later mail until a held steer settles.
+    // One mail at a time; concurrent-prompt dialects also wait while a permission/question card is open.
     return childState.isAcpReadySession(session) &&
       session.turns.running &&
       session.turns.steersMail &&
+      !(session.spec.dialect.promptSteers && session.prompts.size > 0) &&
       !session.turns.holdsSteers &&
       !this.preparingMail.get(session)
       ? 'inject'

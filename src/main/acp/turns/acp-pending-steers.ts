@@ -6,6 +6,9 @@ import {
 } from '../../../shared/agent-session/failures/agent-session-failure'
 import { agentSessionFailureWords } from '../../../shared/agent-session/failures/agent-session-failure-words'
 import type { AgentJournalItemIdentity } from '../../../shared/agent-session/journal/agent-session-journal-identity'
+import type { InitializeResponse } from '../generated/acp-protocol.generated'
+import type { AcpDialect } from '../acp-dialects/acp-dialect'
+import type { AcpStructuredConnection } from '../process/acp-structured-connection'
 import { AcpAgentError } from '../transport/acp-errors'
 import type {
   AcpSteerMode,
@@ -21,6 +24,33 @@ const steeringReply = lazyZodSchema(() =>
   z.looseObject({ outcome: z.enum(['injected', 'promptRequired', 'failed']) })
 )
 
+/** Resolve the steering session id from initialize metadata or an extension route probe. */
+export async function resolveAcpSteeringSessionId(
+  connection: Pick<AcpStructuredConnection, 'kept' | 'requestExtension'>,
+  dialect: AcpDialect,
+  initialized: InitializeResponse,
+  sessionId: string
+): Promise<string | undefined> {
+  if (dialect.sessionSteering?.(initialized) === true) {
+    return sessionId
+  }
+  const steering = dialect.steeringExtension
+  if (!steering) {
+    return undefined
+  }
+  if (!steering.probe || connection.kept) {
+    return sessionId
+  }
+  try {
+    await connection.requestExtension(steering.probe.method, steering.probe.params, 2_000)
+    return sessionId
+  } catch (error) {
+    return error instanceof AcpAgentError && steering.probe.lacksRoute(error)
+      ? undefined
+      : sessionId
+  }
+}
+
 /** The provider keeps custody from admission through injection or the next prompt. */
 export class AcpPendingSteers {
   readonly unsettled = new Set<string>()
@@ -29,6 +59,7 @@ export class AcpPendingSteers {
   private promptRequiredTimer: ReturnType<typeof setTimeout> | null = null
   private stopped = 0
   private ended = false
+  private steeringUnsupported = false
 
   constructor(
     private readonly deps: Pick<
@@ -53,13 +84,29 @@ export class AcpPendingSteers {
     return this.queue.length > 0 || this.inFlight !== null
   }
 
+  get canInject(): boolean {
+    return this.activeSteeringSessionId !== undefined
+  }
+
+  private get activeSteeringSessionId(): string | undefined {
+    return this.steeringUnsupported ? undefined : this.deps.steeringSessionId
+  }
+
+  requeue(send: AcpTurnSend): void {
+    if (!this.ended) {
+      this.queue.unshift({ send, mode: 'wait' })
+    }
+  }
+
   submit(send: AcpTurnSend, steer: AcpSteerMode): void {
-    // Concurrent-prompt dialects steer via session/prompt without cancelling the active turn.
+    // Concurrent-prompt dialects steer via session/prompt; unsupported providers wait without cancelling.
     const mode =
       this.deps.dialect?.promptSteers === true
         ? 'wait'
-        : this.deps.steeringSessionId === undefined
-          ? 'cancel'
+        : this.activeSteeringSessionId === undefined
+          ? steer === 'cancel'
+            ? 'cancel'
+            : 'wait'
           : steer
     this.queue.push({ send, mode })
     if (mode === 'cancel' && this.turns.busy()) {
@@ -87,11 +134,16 @@ export class AcpPendingSteers {
       this.turns.cancel()
     } else if (next.mode !== 'wait') {
       const turn = this.turns.joinableTurn()
-      const sessionId = this.deps.steeringSessionId
+      const sessionId = this.activeSteeringSessionId
       if (turn && sessionId !== undefined) {
+        const request = this.steeringRequest(sessionId, next.send)
+        if (!request) {
+          next.mode = 'wait'
+          return
+        }
         this.queue.shift()
         this.inFlight = next.send
-        void this.inject(next.send, next.mode, sessionId, turn)
+        void this.inject(next.send, next.mode, request, turn)
       }
     }
   }
@@ -151,27 +203,44 @@ export class AcpPendingSteers {
     return withdrawn.length > 0
   }
 
+  private steeringRequest(
+    sessionId: string,
+    send: AcpTurnSend
+  ): { method: string; params: unknown } | null {
+    const ext = this.deps.dialect?.steeringExtension
+    return ext
+      ? ext.request(sessionId, send)
+      : { method: '_session/steering', params: { sessionId, prompt: send.prompt } }
+  }
+
   private async inject(
     send: AcpTurnSend,
     mode: 'mail' | 'steer',
-    sessionId: string,
+    request: { method: string; params: unknown },
     turn: AgentJournalItemIdentity
   ): Promise<void> {
     const stop = this.stopped
-    const { clientMessageId, prompt } = send
+    const { clientMessageId } = send
+    const ext = this.deps.dialect?.steeringExtension
     let outcome: 'injected' | 'promptRequired' | 'failed' | 'unknown' = 'unknown'
     try {
-      const reply = steeringReply.safeParse(
-        await this.deps.connection.requestExtension('_session/steering', { sessionId, prompt })
-      )
-      if (reply.success) {
-        outcome = reply.data.outcome
+      const raw = await this.deps.connection.requestExtension(request.method, request.params)
+      const parsed = ext ? ext.response(raw) : steeringReply.safeParse(raw).data?.outcome
+      if (parsed !== undefined) {
+        outcome = parsed
       } else if (mode === 'mail') {
         outcome = 'failed'
       }
     } catch (error) {
-      // Only the agent's own refusal proves the send was not injected; a lost reply may have been.
-      outcome = error instanceof AcpAgentError ? 'failed' : 'unknown'
+      if (error instanceof AcpAgentError) {
+        if (ext ? ext.isUnsupportedError?.(error) : error.code === -32601) {
+          this.steeringUnsupported = true
+        }
+        // Only the agent's own refusal proves the send was not injected; a lost reply may have been.
+        outcome = 'failed'
+      } else {
+        outcome = 'unknown'
+      }
     }
     if (this.inFlight !== send) {
       return
@@ -188,12 +257,8 @@ export class AcpPendingSteers {
         agentSessionFailureFact('cancelled', { neverReachedAgent: true })
       )
     } else {
-      // Keep the same submission ahead of newer steers. Mail waits uncancelled; a refused Steer
-      // cancels immediately; promptRequired waits out a short settle grace before cancelling.
-      const entry: Steer = {
-        send,
-        mode: mode === 'steer' && outcome === 'failed' ? 'cancel' : 'wait'
-      }
+      // Keep the same submission ahead of newer steers; degrade refused steers to queue without cancelling.
+      const entry: Steer = { send, mode: 'wait' }
       this.queue.unshift(entry)
       this.advance()
       if (

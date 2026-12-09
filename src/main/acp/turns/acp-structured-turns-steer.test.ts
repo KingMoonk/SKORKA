@@ -33,7 +33,11 @@ afterEach(() => {
   }
 })
 
-async function createHarness(options: { promptSteers: boolean; dialect?: AcpDialect }) {
+async function createHarness(options: {
+  promptSteers: boolean
+  dialect?: AcpDialect
+  hasOpenRequests?: () => boolean
+}) {
   const agent = new AcpScriptedAgent()
   const prompts: FakeFrame[] = []
   const cancels: FakeFrame[] = []
@@ -103,6 +107,7 @@ async function createHarness(options: { promptSteers: boolean; dialect?: AcpDial
     connection: child,
     withdrawRequests,
     withdrawPromptRequests: () => {},
+    ...(options.hasOpenRequests ? { hasOpenRequests: options.hasOpenRequests } : {}),
     lane,
     agentName: 'Antigravity',
     dialect,
@@ -547,19 +552,89 @@ describe('AcpStructuredTurns concurrent prompt steering', () => {
     )
   })
 
-  it('keeps cancel-to-steer when promptSteers is disabled', async () => {
+  it('queues without session/cancel when promptSteers is disabled and delivers after turn end', async () => {
     const h = await createHarness({ promptSteers: false })
-    h.send('m1', 'first')
-    h.send('m2', 'steer')
+    h.send('m1', 'first', 'steer')
+    h.send('m2', 'steer', 'steer')
     await tick()
 
     expect(h.prompts).toHaveLength(1)
-    expect(h.cancels).toHaveLength(1)
+    expect(h.cancels).toHaveLength(0)
 
-    h.agent.reply(h.prompts[0], { stopReason: 'cancelled' })
+    h.agent.reply(h.prompts[0], { stopReason: 'end_turn' })
     await tick()
 
     expect(h.prompts).toHaveLength(2)
+    expect(h.cancels).toHaveLength(0)
+    h.agent.reply(h.prompts[1], { stopReason: 'end_turn' })
+    await tick()
+    expect(h.turns.running).toBe(false)
+  })
+
+  it('guards concurrent prompt steering while a permission or question request is open and delivers after turn end', async () => {
+    let openRequests = true
+    const h = await createHarness({
+      promptSteers: true,
+      hasOpenRequests: () => openRequests
+    })
+    h.send('m1', 'first', 'steer')
+    await tick()
+    expect(h.prompts).toHaveLength(1)
+
+    h.send('m2', 'queued during permission', 'steer')
+    await tick()
+
+    // No concurrent session/prompt and no session/cancel while a request is pending.
+    expect(h.prompts).toHaveLength(1)
+    expect(h.cancels).toHaveLength(0)
+    expect(h.turns.holdsSteers).toBe(true)
+
+    openRequests = false
+    h.agent.reply(h.prompts[0], { stopReason: 'end_turn' })
+    await tick()
+
+    expect(h.prompts.map(promptText)).toEqual(['first', 'queued during permission'])
+    expect(h.cancels).toHaveLength(0)
+    h.agent.reply(h.prompts[1], { stopReason: 'end_turn' })
+    await tick()
+    expect(h.turns.running).toBe(false)
+  })
+
+  it('degrades to queue without cancel if agy rejects a concurrent steer as blocked on a permission or question', async () => {
+    const h = await createHarness({ promptSteers: true })
+    h.send('m1', 'first', 'steer')
+    h.send('m2', 'raced permission steer', 'steer')
+    await tick()
+    expect(h.prompts).toHaveLength(2)
+
+    h.agent.fail(
+      h.prompts[1],
+      -32000,
+      'the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again'
+    )
+    await tick()
+
+    // Re-queued without rejection or cancellation.
+    expect(h.settlements.some((s) => s.clientMessageId === 'm2')).toBe(false)
+    expect(h.cancels).toHaveLength(0)
+    expect(h.prompts).toHaveLength(2)
+    expect(h.turns.holdsSteers).toBe(true)
+
+    h.agent.reply(h.prompts[0], { stopReason: 'end_turn' })
+    await tick()
+    expect(h.prompts).toHaveLength(3)
+    expect(promptText(h.prompts[2]!)).toBe('raced permission steer')
+    expect(h.cancels).toHaveLength(0)
+
+    h.agent.reply(h.prompts[2], { stopReason: 'end_turn' })
+    await tick()
+    expect(h.settlements).toContainEqual(
+      expect.objectContaining({
+        clientMessageId: 'm2',
+        providerIdentity: { provider: 'orca', clientMessageId: 'm2' }
+      })
+    )
+    expect(h.turns.running).toBe(false)
   })
 
   it('steers concurrently for both mail and cancel modes when promptSteers is enabled', async () => {

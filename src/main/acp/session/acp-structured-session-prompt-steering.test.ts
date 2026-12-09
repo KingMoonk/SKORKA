@@ -400,4 +400,140 @@ describe('ACP concurrent session/prompt steering', () => {
       expect(await chat.submissions(draft)).toMatchObject([{ dispatchState: 'accepted' }])
     })
   })
+
+  it('steers Antigravity mid-generation and mid-tool-call via concurrent session/prompt with 0 session/cancel frames', async () => {
+    const chat = await openAntigravityChat()
+    chat.say('Generating response...')
+    chat.agent.notify('session/update', {
+      sessionId: SESSION,
+      update: {
+        sessionUpdate: 'tool_call',
+        toolCallId: 'tool-1',
+        kind: 'execute',
+        title: 'sleep 5',
+        status: 'in_progress',
+        rawInput: { CommandLine: 'sleep 5' }
+      }
+    })
+    const sent = await chat.rig.send('Adjust course mid-tool.').result
+    if (!sent.ok || !('queued' in sent.value)) {
+      throw new Error(`Expected steer card: ${JSON.stringify(sent)}`)
+    }
+    const messageId = sent.value.queued.messageId
+    const steer = await chat.request(PROMPT, 1)
+    expect(steer.params).toEqual({
+      sessionId: SESSION,
+      prompt: [{ type: 'text', text: 'Adjust course mid-tool.' }]
+    })
+    expect(chat.methods()).toEqual([PROMPT, PROMPT])
+
+    await chat.finish()
+    chat.agent.reply(steer, { stopReason: 'end_turn' })
+    await eventually(async () => {
+      expect(await chat.submissions(messageId)).toMatchObject([{ dispatchState: 'accepted' }])
+    })
+    expect(chat.methods()).toEqual([PROMPT, PROMPT])
+  })
+
+  it('degrades Antigravity steer to queue without concurrent session/prompt or cancel while a permission card is pending', async () => {
+    const chat = await openAntigravityChat()
+    const permission = chat.ask(10)
+    await chat.pendingCard()
+
+    expect(chat.adapter.steeringMode?.(HOST_TEST_SESSION)).toBe('queue')
+
+    const sent = await chat.rig.send('Follow up after permission.').result
+    if (!sent.ok || !('queued' in sent.value)) {
+      throw new Error(`Expected steer card: ${JSON.stringify(sent)}`)
+    }
+    const messageId = sent.value.queued.messageId
+    // Wait a beat to confirm neither a concurrent session/prompt nor session/cancel is emitted.
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(chat.methods()).toEqual([PROMPT])
+
+    await chat.answerCard()
+    expect(await permission).toMatchObject({ result: { outcome: { optionId: 'allow' } } })
+    await chat.finish()
+
+    const next = await chat.request(PROMPT, 1)
+    expect(next.params).toEqual({
+      sessionId: SESSION,
+      prompt: [{ type: 'text', text: 'Follow up after permission.' }]
+    })
+    chat.agent.reply(next, { stopReason: 'end_turn' })
+    await eventually(async () => {
+      expect(await chat.submissions(messageId)).toMatchObject([{ dispatchState: 'accepted' }])
+    })
+    expect(chat.methods()).toEqual([PROMPT, PROMPT])
+  })
+
+  it('degrades Antigravity steer to queue without concurrent session/prompt or cancel while a question request is pending', async () => {
+    const chat = await openAntigravityChat()
+    const question = chat.agent.request(11, 'session/request_permission', {
+      sessionId: SESSION,
+      toolCall: { toolCallId: 'interaction_1', title: 'Pick an option' },
+      options: [
+        { optionId: 'opt-a', name: 'Option A', kind: 'allow_once' },
+        { optionId: 'opt-b', name: 'Option B', kind: 'allow_once' }
+      ]
+    })
+    const questionCard = await vi.waitFor(
+      async () => {
+        const history = await chat.rig.host.history({
+          sessionId: HOST_TEST_SESSION,
+          direction: 'tail'
+        })
+        const card = history.ok
+          ? history.page.items.find(
+              ({ body }) => body.kind === 'question' && body.resolution.state === 'pending'
+            )
+          : undefined
+        expect(card).toBeDefined()
+        return card!
+      },
+      { timeout: 5_000 }
+    )
+
+    expect(chat.adapter.steeringMode?.(HOST_TEST_SESSION)).toBe('queue')
+
+    const sent = await chat.rig.send('Follow up after question.').result
+    if (!sent.ok || !('queued' in sent.value)) {
+      throw new Error(`Expected steer card: ${JSON.stringify(sent)}`)
+    }
+    const messageId = sent.value.queued.messageId
+    await new Promise((resolve) => setTimeout(resolve, 25))
+    expect(chat.methods()).toEqual([PROMPT])
+
+    const answerFields = {
+      itemId: questionCard.itemId,
+      expectedRevision: questionCard.revision,
+      optionId: 'opt-a'
+    }
+    expect(
+      await chat.rig.host.respondToPrompt(QUEUED_RIG_CALLER, {
+        envelope: chat.rig.envelope(
+          answerFields,
+          'agentSession.respondTo:question',
+          hostTestOperationId()
+        ),
+        kind: 'question',
+        ...answerFields
+      })
+    ).toMatchObject({ ok: true })
+    expect(await question).toMatchObject({
+      result: { outcome: { outcome: 'selected', optionId: 'opt-a' } }
+    })
+
+    await chat.finish()
+    const next = await chat.request(PROMPT, 1)
+    expect(next.params).toEqual({
+      sessionId: SESSION,
+      prompt: [{ type: 'text', text: 'Follow up after question.' }]
+    })
+    chat.agent.reply(next, { stopReason: 'end_turn' })
+    await eventually(async () => {
+      expect(await chat.submissions(messageId)).toMatchObject([{ dispatchState: 'accepted' }])
+    })
+    expect(chat.methods()).toEqual([PROMPT, PROMPT])
+  })
 })

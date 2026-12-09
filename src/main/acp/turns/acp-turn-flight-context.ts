@@ -16,6 +16,7 @@ export type AcpTurnFlightContext = {
   markEnded: () => void
   clearStop: () => void
   advanceSteers: () => void
+  requeueSteer?: (send: AcpTurnSend) => void
   notifyIdle: () => void
 }
 

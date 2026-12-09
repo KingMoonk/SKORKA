@@ -24,6 +24,7 @@ import type {
   AvailableCommand,
   ClientCapabilities,
   CompactionUpdate,
+  ContentBlock,
   InitializeResponse,
   ModelInfo,
   SessionNotification,
@@ -211,10 +212,33 @@ export type AcpListedChatModel = {
   thinking: 'true' | 'false'
 }
 
+export type AcpSteeringExtensionOutcome = 'injected' | 'promptRequired' | 'failed'
+
+export type AcpSteeringExtension = {
+  /** Probe without session/text to check whether this CLI release exposes the route. */
+  probe?: {
+    method: string
+    params: unknown
+    /** Explicit route absence disables injection; param errors confirm support. */
+    lacksRoute(error: AcpAgentError): boolean
+  }
+  /** Build the steering RPC, or return null to queue for the next turn boundary. */
+  request(
+    sessionId: string,
+    send: { clientMessageId: string; prompt: readonly ContentBlock[] }
+  ): { method: string; params: unknown } | null
+  /** Map the extension reply to an outcome, or undefined if unrecognized. */
+  response(value: unknown): AcpSteeringExtensionOutcome | undefined
+  /** True when an RPC error proves this CLI release lacks the steering route. */
+  isUnsupportedError?(error: AcpAgentError): boolean
+}
+
 /** Hooks interpret extensions; lifecycle and row identity stay shared. */
 export type AcpDialect = {
   /** The session steering extension can join a prompt without cancelling it. */
   sessionSteering?: (initialized: InitializeResponse) => boolean
+  /** Dialect-specific extension RPC for mid-turn steering without cancelling. */
+  steeringExtension?: AcpSteeringExtension
   /** Dedicated permission config selector when separate from `mode` (e.g. Copilot's `permissions`/`allow_all`). */
   permissionConfig?: { readonly category: string; readonly defaultId: string }
   /** Effort replaces part of the native composite model selection. */
@@ -245,6 +269,8 @@ export type AcpDialect = {
   /** A second `session/prompt` sent while one runs steers it in place without `session/cancel`;
    *  requires the agent to reply to the active prompt before emitting the steered prompt's updates. */
   promptSteers?: true
+  /** A concurrent prompt steer refused only because the active turn waits on a permission or question. */
+  promptSteerBlocked?(error: AcpAgentError): boolean
   /** Calls still running at a prompt's end were backgrounded, and the agent later resumes work
    *  unprompted to report them; that work arrives with no open turn. */
   reactiveWakeups?: true

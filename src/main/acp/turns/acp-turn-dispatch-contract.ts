@@ -32,6 +32,8 @@ export type AcpStructuredTurnsDeps = {
   withdrawRequests: () => void
   /** Withdraw requests the agent abandoned when this prompt answered. */
   withdrawPromptRequests: (clientMessageId: string) => void
+  /** True while a permission or question request is waiting on user input. */
+  hasOpenRequests?: () => boolean
   lane: AcpStructuredLane
   agentName: string
   dialect?: AcpDialect
