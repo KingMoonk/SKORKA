@@ -25,7 +25,9 @@ import {
   providerRelayMayKeepChat,
   providerRelayRunLiveness
 } from '../../../provider-relay/app-provider-relays'
+import { agentSessionSteeringHoldsFollowUps } from '../../../../shared/agent-session/capabilities/agent-session-capabilities'
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host/execution-host'
+import { structuredAgentSessionLiveSteering } from './structured-agent-session-live-steering'
 
 /** Read host context lazily during field initialization; session touch renews idle activity. */
 export function wireStructuredAgentSessionQueuedMessages(
@@ -93,8 +95,14 @@ export function wireStructuredAgentSessionQueuedMessages(
         // A provider that takes input mid-turn only by cancelling its prompt gets mail after the turn.
         mailJoinsTurn:
           !record ||
-          (ctx.deps.adapter.steeringMode?.(sessionId) ??
-            ctx.deps.agents.capabilities(record.provider)?.steering) !== 'queue',
+          !agentSessionSteeringHoldsFollowUps(
+            structuredAgentSessionLiveSteering(
+              ctx.deps.adapter,
+              ctx.deps.agents,
+              sessionId,
+              record.provider
+            )
+          ),
         ...(record ? { provider: record.provider } : {}),
         ...(record?.providerSwitchedAtFence !== undefined
           ? { providerSwitchedAtFence: record.providerSwitchedAtFence }

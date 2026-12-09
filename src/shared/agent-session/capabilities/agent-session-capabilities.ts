@@ -1,3 +1,47 @@
+/** What a provider declared. Live sessions may narrow `inject` to `queue`, never the other way. */
+export type AgentSessionSteeringCapability = 'inject' | 'queue'
+
+/** `interrupt-only` is not stored. TUI agents use it so Stop stays separate from a queued follow-up. */
+export type AgentSessionSteeringKind = AgentSessionSteeringCapability | 'interrupt-only'
+
+/** What a follow-up does while a turn runs: join it, wait for it, or stop it. */
+export type AgentSessionFollowUpAction = 'steer' | 'queue' | 'interrupt'
+
+/** Live mode wins over the declaration. TUI agents have no protocol steer. */
+export function resolveAgentSessionSteering(input: {
+  mode?: AgentSessionSteeringCapability
+  capability?: AgentSessionSteeringCapability
+  interruptOnly?: boolean
+}): AgentSessionSteeringKind | undefined {
+  if (input.interruptOnly) {
+    return 'interrupt-only'
+  }
+  return input.mode ?? input.capability
+}
+
+/** Unknown steering is left unset so a caller does not invent a follow-up. */
+export function agentSessionFollowUpAction(
+  steering: AgentSessionSteeringKind | undefined
+): AgentSessionFollowUpAction | undefined {
+  switch (steering) {
+    case 'inject':
+      return 'steer'
+    case 'queue':
+      return 'queue'
+    case 'interrupt-only':
+      return 'interrupt'
+    default:
+      return undefined
+  }
+}
+
+/** A queue or interrupt-only provider cannot take a message into the running turn. */
+export function agentSessionSteeringHoldsFollowUps(
+  steering: AgentSessionSteeringKind | undefined
+): boolean {
+  return steering === 'queue' || steering === 'interrupt-only'
+}
+
 /** Branch on declared capabilities, not agent names. Sessions may narrow them (legacy Codex history cannot rewind), never widen them; plain data crosses the wire unchanged. */
 export type AgentSessionCapabilities = {
   /** Roll the conversation back to before a turn. */
@@ -25,7 +69,7 @@ export type AgentSessionCapabilities = {
   imagePrompts: boolean
   /** A message sent while a turn runs: handed to the running agent at once (`inject`), or held by
    *  Orca and sent as the next prompt once the turn ends (`queue`). */
-  steering: 'inject' | 'queue'
+  steering: AgentSessionSteeringCapability
   /** provider enforces its launch permission setting; orca answers emitted requests by the session setting. Provider settings still control when requests are emitted, so this is not sandboxing. */
   approvalEnforcement: 'provider' | 'orca'
 }

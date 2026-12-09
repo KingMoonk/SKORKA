@@ -151,8 +151,12 @@ export function sendQueuedStructuredAgentMessage(
       if (
         await queuedPick.queuedSendWaits(context, ctx.sessionId, record, work, row, picksOtherAgent)
       ) {
+        // Keep a queue-mode card queued. Marking it steer would join the turn by cancelling it.
         const card =
-          (await ctx.journal.queuedMessages.steerWhenReady(messageId, picksOtherAgent)) ?? row
+          (await ctx.journal.queuedMessages.steerWhenReady(
+            messageId,
+            queuedPick.queuedSendKeepsMode(context, ctx.sessionId, record, picksOtherAgent)
+          )) ?? row
         return { ok: true, value: { clientMessageId: operationId, queued: queuedReceipt(card) } }
       }
       const submissionId = operationId

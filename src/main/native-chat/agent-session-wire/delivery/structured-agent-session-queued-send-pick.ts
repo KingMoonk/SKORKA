@@ -6,7 +6,9 @@ import type { QueuedMessageRow } from '../../agent-session-journal/queued-messag
 import type { StructuredAgentSessionMutationContext } from '../operations/structured-agent-session-mutation-context'
 import type { contextStructuredAgentSessionCurrentWork } from '../observations/structured-agent-session-current-work'
 import { queuedCardTurnOptions } from '../../../../shared/agent-session/lifecycle/provider-switch/agent-session-provider-switch'
+import { agentSessionSteeringHoldsFollowUps } from '../../../../shared/agent-session/capabilities/agent-session-capabilities'
 import { canSteerStructuredQueuedMessage } from './structured-agent-session-queued-gate'
+import { structuredAgentSessionLiveSteering } from './structured-agent-session-live-steering'
 import {
   filterSupportedSwitchOptions,
   providerDisplayName
@@ -27,9 +29,29 @@ export function queuedCardPicksOtherAgent(
   )
 }
 
+/** A pick, or a provider that cannot inject, must not be rewritten into a mid-turn steer. */
+export function queuedSendKeepsMode(
+  context: StructuredAgentSessionMutationContext,
+  sessionId: string,
+  record: AgentSessionRecord | null,
+  picksOtherAgent: boolean
+): boolean {
+  return (
+    picksOtherAgent ||
+    agentSessionSteeringHoldsFollowUps(
+      structuredAgentSessionLiveSteering(
+        context.deps.adapter,
+        context.deps.agents,
+        sessionId,
+        record?.provider
+      )
+    )
+  )
+}
+
 /** A manual Send that can't hand over now stays a card. Work that can't take input yet (starting,
- *  stopping, a different Codex choice) gets it as a steer; a card picked for another agent never
- *  steers, and switches once the turn ends. */
+ *  stopping, a different Codex choice) gets it as a steer; a provider that cannot inject, and a
+ *  card picked for another agent, wait until the turn ends. */
 export async function queuedSendWaits(
   context: StructuredAgentSessionMutationContext,
   sessionId: string,
@@ -41,6 +63,20 @@ export async function queuedSendWaits(
   const busy = work.activeTurnId() !== null || work.queueState().owedEnteredSubmissions.length > 0
   if (picksOtherAgent) {
     return busy
+  }
+  // Sending now must not cancel a turn the provider can only leave by interrupting it.
+  if (
+    busy &&
+    agentSessionSteeringHoldsFollowUps(
+      structuredAgentSessionLiveSteering(
+        context.deps.adapter,
+        context.deps.agents,
+        sessionId,
+        record?.provider
+      )
+    )
+  ) {
+    return true
   }
   return (
     busy &&

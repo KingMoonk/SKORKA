@@ -11,6 +11,7 @@ import {
   structuredAgentSessionSendDelivery,
   structuredAgentSessionSendSwitchesAgent
 } from '../../../../shared/agent-session/requests/structured-agent-session-send-delivery'
+import { structuredAgentSessionLiveSteering } from './structured-agent-session-live-steering'
 import { copyJournalCurrentWorkAuthority } from '../../agent-session-journal/journal-observer-read'
 import type {
   JournalContinuationLaunch,
@@ -210,11 +211,17 @@ export async function admitStructuredAgentSessionSend(
         },
         fromPerson,
         fromAgent: !fromPerson && params.body.from !== undefined,
-        // Never steer a message meant for a newly selected harness into the old harness's running turn.
+        // Never join a running turn the provider can only take by cancelling it, or one meant for another agent.
         deliveryMode: structuredAgentSessionSendDelivery({
           requested: params.delivery,
           targetAgent: targetSelection?.agent,
-          currentAgent: record?.provider
+          currentAgent: record?.provider,
+          steering: structuredAgentSessionLiveSteering(
+            context.deps.adapter,
+            context.deps.agents,
+            ctx.sessionId,
+            record?.provider
+          )
         }),
         ...(switchesAgent && !queueOnly && record && context.deps.hasOpenDispatch?.(record)
           ? { owesWork: true as const }

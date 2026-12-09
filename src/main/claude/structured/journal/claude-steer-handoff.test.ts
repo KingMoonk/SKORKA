@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { readAgentSessionFailureFact } from '../../../../shared/agent-session/failures/agent-session-failure'
 import { agentJournalItemKey } from '../../../../shared/agent-session/journal/agent-session-journal-item-key'
 import type { AgentJournalItemIdentity } from '../../../../shared/agent-session/journal/agent-session-journal-identity'
@@ -32,6 +32,10 @@ function sentUuid(message: Record<string, unknown> | undefined): string {
 function openHarness(options?: { holdInterrupt?: boolean }) {
   let handlers: ClaudeStreamJsonConnectionHandlers = {}
   const sent: Record<string, unknown>[] = []
+  const interrupt = vi.fn(() =>
+    options?.holdInterrupt ? new Promise<undefined>(() => {}) : Promise.resolve(undefined)
+  )
+  const backgroundTask = vi.fn(async () => false)
   const writes: { identity: AgentJournalItemIdentity; body: AgentJournalItemBody }[] = []
   const itemsById = new Map<string, AgentJournalItemBody>()
   const lateSettlements: ({ sessionId: string } & ClaudeLateDispatchOutcome)[] = []
@@ -76,14 +80,13 @@ function openHarness(options?: { holdInterrupt?: boolean }) {
           sent.push(message)
         },
         close: async () => true,
-        interrupt: () =>
-          options?.holdInterrupt ? new Promise(() => {}) : Promise.resolve(undefined),
+        interrupt,
         cancelAsyncMessage: async () => false,
         setModel: async () => {},
         setPermissionMode: async () => {},
         applyFlagSettings: async () => {},
         stopTask: async () => {},
-        backgroundTask: async () => false,
+        backgroundTask,
         supportedModels: async () => [],
         mcpServerStatus: async () => [],
         initializationResult: async () => ({
@@ -227,7 +230,9 @@ function openHarness(options?: { holdInterrupt?: boolean }) {
     turnWrites,
     finalTurns,
     failureKinds,
-    lateSettlements
+    lateSettlements,
+    interrupt,
+    backgroundTask
   }
 }
 
@@ -673,5 +678,62 @@ describe('Claude steer during automatic compaction', () => {
     expect(session.compacting).toBe(true)
     observeClaudeCompaction(session, frame)
     expect(session.compacting).toBe(false)
+  })
+})
+
+describe('Claude steer stays off the interrupt path', () => {
+  it('steers mid-generation with priority now and never calls interrupt', async () => {
+    const h = openHarness()
+    await h.startSession()
+    await h.openFirstTurn()
+
+    await expect(
+      h.adapter.dispatch({
+        sessionId: 'chat-1',
+        clientMessageId: 'client-2',
+        body: {
+          kind: 'message',
+          role: 'user',
+          blocks: [{ type: 'text', text: 'also fix the failing test' }]
+        },
+        fence: 1
+      })
+    ).resolves.toMatchObject({ state: 'admitted' })
+
+    expect(h.sent[1]).toMatchObject({ priority: 'now' })
+    expect(h.interrupt).not.toHaveBeenCalled()
+  })
+
+  it('backgrounds a foreground tool on a mid-tool-call steer and never calls interrupt', async () => {
+    const h = openHarness()
+    await h.startSession()
+    await h.openFirstTurn()
+    h.emit(11_880, {
+      type: 'system',
+      subtype: 'task_started',
+      task_id: 'task_bash_1',
+      tool_use_id: 'toolu_bash_1',
+      task_type: 'local_bash',
+      status: 'running',
+      is_backgrounded: false,
+      uuid: 'task-1'
+    })
+
+    await expect(
+      h.adapter.dispatch({
+        sessionId: 'chat-1',
+        clientMessageId: 'client-2',
+        body: {
+          kind: 'message',
+          role: 'user',
+          blocks: [{ type: 'text', text: 'stop waiting and answer' }]
+        },
+        fence: 1
+      })
+    ).resolves.toMatchObject({ state: 'admitted' })
+
+    expect(h.sent[1]).toMatchObject({ priority: 'now' })
+    expect(h.backgroundTask).toHaveBeenCalledWith('toolu_bash_1', expect.any(Object))
+    expect(h.interrupt).not.toHaveBeenCalled()
   })
 })
