@@ -6,6 +6,7 @@ import {
   CommentMarkdownMermaidSourceContext
 } from './comment-markdown-mermaid-policy'
 import type { Components, Options as MarkdownOptions } from 'react-markdown'
+import type { VFile } from 'vfile'
 import {
   commentMarkdownSanitizeSchema,
   commentMarkdownAllowedTagNames
@@ -67,7 +68,7 @@ const NOOP_FILE_LINK_EXISTS: FileLinkExists = () => false
 
 function remarkNativeChatFileLinks(
   windowsHost: boolean
-): () => (tree: Parameters<typeof linkNativeChatFilePaths>[0], file?: object) => void {
+): () => (tree: Parameters<typeof linkNativeChatFilePaths>[0], file?: VFile) => void {
   return () => (tree, file) => {
     const exists = readFileLinkExistsForFile(file)
     if (exists) {

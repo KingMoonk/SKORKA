@@ -1,13 +1,10 @@
-import { useRef } from 'react'
-import { useVirtualizer } from '@tanstack/react-virtual'
+import { useMemo, useRef } from 'react'
 import { cn } from '@/lib/class-names'
 import type { NativeChatDiffLine as DiffLine } from '../../../../../../shared/native-chat/tools/native-chat-diff'
+import { useNativeChatDiffWindow } from './use-native-chat-diff-window'
 
 /** Past this, mounting every row blocks the transcript; the window below stays a short scroller. */
 const VIRTUALIZE_AFTER_LINES = 200
-const DIFF_ROW_PX = 20
-const DIFF_OVERSCAN = 15
-const estimateDiffRow = (): number => DIFF_ROW_PX
 
 const SURFACE =
   'rounded-lg border border-chat-code-border bg-chat-code-surface py-1 font-mono text-chat-code leading-relaxed text-chat-foreground'
@@ -20,6 +17,16 @@ function linePrefix(kind: DiffLine['kind']): string {
     return '-'
   }
   return ' '
+}
+
+function diffLineKeys(lines: readonly DiffLine[]): string[] {
+  const seen = new Map<string, number>()
+  return lines.map((line) => {
+    const identity = `${line.kind}\u0000${line.text}`
+    const occurrence = seen.get(identity) ?? 0
+    seen.set(identity, occurrence + 1)
+    return `${identity}\u0000${occurrence}`
+  })
 }
 
 function lineClass(kind: DiffLine['kind']): string {
@@ -35,29 +42,33 @@ function lineClass(kind: DiffLine['kind']): string {
 export function NativeChatDiffView({ lines }: { lines: DiffLine[] }): React.JSX.Element {
   const scrollRef = useRef<HTMLDivElement>(null)
   const virtualize = lines.length > VIRTUALIZE_AFTER_LINES
-  const virtualizer = useVirtualizer({
+  const rowKeys = useMemo(() => diffLineKeys(lines), [lines])
+  const diffWindow = useNativeChatDiffWindow({
     count: virtualize ? lines.length : 0,
     getScrollElement: () => scrollRef.current,
-    estimateSize: estimateDiffRow,
-    overscan: DIFF_OVERSCAN,
-    // max-h-72 before layout, so the first paint does not mount every row.
-    initialRect: { width: 640, height: 288 }
+    getItemKey: (index) => rowKeys[index] ?? `${index}`
   })
 
   if (!virtualize) {
     return (
       <div data-native-chat-code-content className={cn('overflow-hidden', SURFACE)}>
-        {lines.map((line, index) => (
-          <div key={index} className={lineClass(line.kind)}>
-            {linePrefix(line.kind)}
-            {line.text}
-          </div>
-        ))}
+        {rowKeys.map((key, index) => {
+          const line = lines[index]
+          if (!line) {
+            return null
+          }
+          return (
+            <div key={key} className={lineClass(line.kind)}>
+              {linePrefix(line.kind)}
+              {line.text}
+            </div>
+          )
+        })}
       </div>
     )
   }
 
-  const virtualRows = virtualizer.getVirtualItems()
+  const virtualRows = diffWindow.rows
   return (
     <div
       ref={scrollRef}
@@ -69,7 +80,7 @@ export function NativeChatDiffView({ lines }: { lines: DiffLine[] }): React.JSX.
         SURFACE
       )}
     >
-      <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
+      <div className="relative w-full" style={{ height: diffWindow.totalSize }}>
         {virtualRows.map((virtualRow) => {
           const line = lines[virtualRow.index]
           if (!line) {

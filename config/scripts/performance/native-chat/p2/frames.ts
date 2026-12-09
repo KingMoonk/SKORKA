@@ -119,7 +119,8 @@ export async function installIpcReceiptTap(
 ): Promise<void> {
   await cdp.send('Runtime.addBinding', { name: '__p2Watch' })
   await app.evaluate(() => {
-    if (typeof Reflect.get(globalThis, '__name') !== 'function') {
+    const name = Object.getOwnPropertyDescriptor(globalThis, '__name')?.value
+    if (typeof name !== 'function') {
       Reflect.set(globalThis, '__name', new Function('fn', 'return fn'))
     }
   })
@@ -156,20 +157,26 @@ export async function installIpcReceiptTap(
         preview(entry, depth + 1, parts)
       }
     }
-    const seen = new WeakSet<object>()
-    const tap = (contents: object): void => {
+    type TappableContents = {
+      send?: (channel: unknown, ...args: unknown[]) => unknown
+      executeJavaScript?: (code: string) => unknown
+    }
+    const isTappable = (value: unknown): value is TappableContents =>
+      typeof value === 'object' && value !== null && 'send' in value
+    const seen = new WeakSet<TappableContents>()
+    const tap = (contents: TappableContents): void => {
       if (seen.has(contents)) {
         return
       }
       seen.add(contents)
-      const current = Reflect.get(contents, 'send')
+      const current = contents.send
       if (typeof current !== 'function') {
         return
       }
       const send = current.bind(contents)
-      const execute = Reflect.get(contents, 'executeJavaScript')
+      const execute = contents.executeJavaScript
       const tapped = (channel: unknown, ...args: unknown[]): unknown => {
-        const marker = Reflect.get(globalThis, '__p2Marker')
+        const marker = Object.getOwnPropertyDescriptor(globalThis, '__p2Marker')?.value
         const name = typeof channel === 'string' ? channel : ''
         if (
           typeof marker === 'string' &&
@@ -192,10 +199,14 @@ export async function installIpcReceiptTap(
       Reflect.set(contents, 'send', tapped)
     }
     for (const contents of webContents.getAllWebContents()) {
-      tap(contents)
+      if (isTappable(contents)) {
+        tap(contents)
+      }
     }
     electronApp.on('web-contents-created', (_event, contents) => {
-      tap(contents)
+      if (isTappable(contents)) {
+        tap(contents)
+      }
     })
   })
 }

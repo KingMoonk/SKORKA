@@ -59,12 +59,13 @@ describe('pasted text file equality', () => {
     const files = { [PASTE_ID]: '/tmp/a.txt' }
     const original = JSON.stringify
     let hits = 0
-    JSON.stringify = ((value: unknown, ...args: []) => {
-      if (value && typeof value === 'object' && value !== null && PASTE_ID in value) {
+    const stringify: typeof JSON.stringify = (value, replacer, space) => {
+      if (value !== null && typeof value === 'object' && PASTE_ID in value) {
         hits += 1
       }
-      return original(value, ...args)
-    }) as typeof JSON.stringify
+      return original(value, replacer, space)
+    }
+    JSON.stringify = stringify
     try {
       updateNativeChatComposerDraft(scope, { text, pastedTextFiles: files }, 'deferred')
       updateNativeChatComposerDraft(scope, { text: `${text}!`, pastedTextFiles: files }, 'deferred')

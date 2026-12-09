@@ -8,12 +8,13 @@ const { flushSyncSpy } = vi.hoisted(() => ({ flushSyncSpy: vi.fn() }))
 
 vi.mock('react-dom', async (importOriginal) => {
   const actual = await importOriginal<typeof ReactDOM>()
+  const flushSync: typeof actual.flushSync = (fn) => {
+    flushSyncSpy()
+    return actual.flushSync(fn)
+  }
   return {
     ...actual,
-    flushSync: ((fn: () => unknown) => {
-      flushSyncSpy()
-      return actual.flushSync(fn)
-    }) as typeof actual.flushSync
+    flushSync
   }
 })
 import { useNativeChatPacedText } from './use-native-chat-paced-text'

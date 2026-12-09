@@ -1,6 +1,6 @@
 // Renderer probes installed from the harness. CDP types the keys; nothing here shows or focuses a window.
 import type { CDPSession, Page } from '@stablyai/playwright-test'
-import type {} from '../../../../../src/preload/api-types'
+import '../../../../../src/preload/api-types'
 import { percentiles, type Percentiles } from './stats'
 
 export type P2Probe = {

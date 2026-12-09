@@ -1,22 +1,26 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { scheduleSyntaxHighlighting } from './syntax-highlight-scheduler'
 
+function schedulingNavigator(host: typeof globalThis): {
+  scheduling?: { isInputPending?: () => boolean }
+} {
+  return host.navigator
+}
+
 function installInputPending(pending: () => boolean): () => void {
-  const host = globalThis as typeof globalThis & {
-    navigator: { scheduling?: { isInputPending?: () => boolean } }
-  }
-  const previous = Object.getOwnPropertyDescriptor(host.navigator, 'scheduling')
-  Object.defineProperty(host.navigator, 'scheduling', {
+  const navigator = schedulingNavigator(globalThis)
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'scheduling')
+  Object.defineProperty(navigator, 'scheduling', {
     configurable: true,
     writable: true,
     value: { isInputPending: () => pending() }
   })
   return () => {
     if (previous) {
-      Object.defineProperty(host.navigator, 'scheduling', previous)
+      Object.defineProperty(navigator, 'scheduling', previous)
       return
     }
-    Reflect.deleteProperty(host.navigator, 'scheduling')
+    Reflect.deleteProperty(navigator, 'scheduling')
   }
 }
 
@@ -30,6 +34,10 @@ describe('scheduleSyntaxHighlighting', () => {
   })
 
   it('yields when isInputPending returns true', async () => {
+    vi.useFakeTimers()
+    restores.push(() => {
+      vi.useRealTimers()
+    })
     let pending = true
     restores.push(installInputPending(() => pending))
     const ran: number[] = []
@@ -38,12 +46,11 @@ describe('scheduleSyntaxHighlighting', () => {
       return true
     })
     restores.push(cancel)
-    await new Promise((resolve) => setTimeout(resolve, 40))
+    await vi.advanceTimersToNextTimerAsync()
     expect(ran).toEqual([])
     pending = false
-    await vi.waitFor(() => {
-      expect(ran).toHaveLength(1)
-    })
+    await vi.advanceTimersToNextTimerAsync()
+    expect(ran).toHaveLength(1)
     expect(ran[0]).toBeGreaterThan(0)
     expect(ran[0]).toBeLessThanOrEqual(4)
   })

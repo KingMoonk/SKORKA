@@ -63,6 +63,22 @@ function finishedKey(theme: SyntaxColorScheme, language: string, source: string)
   return `${theme}\n${language}\n${source}`
 }
 
+type LiveSyntaxSession = {
+  tokenize: (code: string, budgetMs: number) => SyntaxProgress
+}
+
+const livePrefixes = new WeakMap<LiveSyntaxSession, string>()
+
+function rememberLivePrefix(
+  session: LiveSyntaxSession,
+  source: string,
+  highlightedLength: number
+): void {
+  if (highlightedLength > 0) {
+    livePrefixes.set(session, source.slice(0, Math.min(64, highlightedLength)))
+  }
+}
+
 // Why: remember a fully colored block while it is mounted, and skip partial streams that would fill the cache.
 function rememberFinished(
   theme: SyntaxColorScheme,
@@ -103,23 +119,21 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
     }
   }, [language, highlighter, source])
 
-  const session = useMemo(
-    () =>
-      highlighter
-        ? { tokenize: createIncrementalSyntaxTokenizer(highlighter, theme), livePrefix: '' }
-        : null,
+  const session = useMemo<LiveSyntaxSession | null>(
+    () => (highlighter ? { tokenize: createIncrementalSyntaxTokenizer(highlighter, theme) } : null),
     [highlighter, theme]
   )
   // Short blocks finish here and paint in color at once; longer ones continue below.
   const started = useMemo(() => {
+    const livePrefix = session ? (livePrefixes.get(session) ?? '') : ''
     // Keep live SyntaxLine identities while streaming instead of swapping to a foreign cache hit at 50 KB.
     const canKeepLiveLines =
-      session !== null && session.livePrefix.length > 0 && source.startsWith(session.livePrefix)
+      session !== null && livePrefix.length > 0 && source.startsWith(livePrefix)
     if (!canKeepLiveLines && finished.size > 0) {
       const cached = finished.get(finishedKey(theme, language, source))
       if (cached) {
         if (session) {
-          session.livePrefix = ''
+          livePrefixes.set(session, '')
         }
         return cached
       }
@@ -129,9 +143,7 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
     }
     const budgetMs = source.length > SYNC_HIGHLIGHT_LIMIT ? 0 : remainingRenderBudgetMs()
     const initial = session.tokenize(source, budgetMs)
-    if (initial.highlightedLength > 0) {
-      session.livePrefix = source.slice(0, Math.min(64, initial.highlightedLength))
-    }
+    rememberLivePrefix(session, source, initial.highlightedLength)
     if (source.length <= SYNC_HIGHLIGHT_LIMIT) {
       rememberFinished(theme, language, source, initial)
     }
@@ -172,9 +184,7 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
     }
     return scheduleSyntaxHighlighting((budgetMs) => {
       const next = session.tokenize(source, budgetMs)
-      if (next.highlightedLength > 0) {
-        session.livePrefix = source.slice(0, Math.min(64, next.highlightedLength))
-      }
+      rememberLivePrefix(session, source, next.highlightedLength)
       setContinued({ after: started, progress: next })
       return next.highlightedLength >= source.length
     })

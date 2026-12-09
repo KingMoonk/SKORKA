@@ -27,6 +27,10 @@ import {
 import { readNativeChatDraftCache, writeNativeChatDraftCache } from './native-chat-draft-views'
 
 type LazyDocument = () => JSONContent | undefined
+const draftDocument = { configurable: true, enumerable: true, writable: true }
+function setDraftDocument(target: DraftRecord, value: JSONContent | undefined): void {
+  Object.defineProperty(target, 'document', { ...draftDocument, value })
+}
 const counter = (map: Map<string, number>, scopeKey: string) =>
   map.get(currentDraftScope(scopeKey)) ?? 0
 const bump = (map: Map<string, number>, scopeKey: string) => {
@@ -52,7 +56,9 @@ export function assignDraftDocument(
   lazyRead: LazyDocument | undefined
 ): void {
   if ('document' in change) {
-    void (change.document && ((record as { document?: JSONContent }).document = change.document))
+    if (change.document) {
+      setDraftDocument(record, change.document)
+    }
     return
   }
   if (lazyRead) {
@@ -62,12 +68,7 @@ export function assignDraftDocument(
       enumerable: true,
       get() {
         const document = lazyRead()
-        Object.defineProperty(this, 'document', {
-          configurable: true,
-          enumerable: true,
-          writable: true,
-          value: document
-        })
+        setDraftDocument(record, document)
         return document
       }
     })
@@ -135,13 +136,16 @@ function caretOpensPicker(text: string, caret: number): boolean {
   )
 }
 
-const promptCaches = new WeakMap<object, { doc: object; text: string }>()
-const lastEditorText = new WeakMap<object, string>()
+type NativeChatPromptDocument = { readonly nodeSize?: number }
+type NativeChatPromptEditor = { readonly state: { readonly doc: NativeChatPromptDocument } }
+type PromptTextCache = { doc: NativeChatPromptDocument; text: string }
+const promptCaches = new WeakMap<NativeChatPromptEditor, PromptTextCache>()
+const lastEditorText = new WeakMap<NativeChatPromptEditor, string>()
 
 /** One plain-text walk per document; later reads in the same transaction reuse it. */
 export function cachedNativeChatPromptText(
-  editor: object,
-  doc: object,
+  editor: NativeChatPromptEditor,
+  doc: NativeChatPromptDocument,
   read: () => string
 ): string {
   const cached = promptCaches.get(editor)
@@ -153,7 +157,7 @@ export function cachedNativeChatPromptText(
 /** Store the keystroke without walking ProseMirror JSON. True when React should see this edit. */
 export function recordNativeChatEditorDraft(args: {
   scopeKey: string | undefined
-  editor: { state: { doc: object } }
+  editor: NativeChatPromptEditor
   transaction: DraftTransaction
   initialText: string
   readText: () => string
@@ -199,6 +203,10 @@ export function flushNativeChatComposerDraftView(
   void readNativeChatComposerDraft(scopeKey).document
 }
 
+function shownDraft(scope: string, text: string | null = null, keys = 0, pubs = 0, revs = 0) {
+  return { scope, text, keystroke: keys, publish: pubs, revision: revs }
+}
+
 /** Text appended mid-IME-composition: saved at once, shown once the composition settles. */
 type CompositionHold = {
   scopeKey: string
@@ -222,28 +230,22 @@ export function useNativeChatDraft(
     [scopeKey]
   )
   // Why: character edits stay in the editor; React catches up on empty/non-empty, paste, send, and restore.
-  const shown = useRef({
-    scope: scopeKey,
-    text: null as string | null,
-    keystroke: 0,
-    publish: 0,
-    revision: 0
-  })
+  const shown = useRef(shownDraft(scopeKey))
   const getSnapshot = useCallback(() => {
-    shown.current =
-      shown.current.scope === scopeKey
-        ? shown.current
-        : { scope: scopeKey, text: null, keystroke: 0, publish: 0, revision: 0 }
+    shown.current = shown.current.scope === scopeKey ? shown.current : shownDraft(scopeKey)
     const next = readNativeChatDraftCache(scopeKey)
     const keystroke = nativeChatComposerDraftKeystrokeCount(scopeKey)
     const publish = nativeChatComposerDraftPublishCount(scopeKey)
     const revision = nativeChatComposerDraftRevision(scopeKey)
     const held = shown.current
-    const counts = { scope: scopeKey, text: next, keystroke, publish, revision }
+    const counts = shownDraft(scopeKey, next, keystroke, publish, revision)
     void (held.text === null && (shown.current = counts))
     if (held.text === null || next === held.text) {
       const stale = held.keystroke - keystroke || held.publish - publish || held.revision - revision
-      shown.current = next === held.text && stale ? { ...counts, text: held.text } : shown.current
+      shown.current =
+        next === held.text && stale
+          ? shownDraft(scopeKey, held.text, keystroke, publish, revision)
+          : shown.current
       return held.text ?? next
     }
     const boundary = (held.text.trim().length === 0) !== (next.trim().length === 0)
@@ -295,8 +297,6 @@ export function useNativeChatDraft(
       const resolved = typeof next === 'function' ? next(previous) : next
       if (held) {
         updateHold({ ...held, shown: resolved })
-      }
-      if (held) {
         const current = readNativeChatComposerDraft(scopeKey)
         const base =
           current.text === resolved

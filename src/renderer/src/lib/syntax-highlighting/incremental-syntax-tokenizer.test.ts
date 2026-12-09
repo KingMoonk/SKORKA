@@ -5,8 +5,6 @@ import {
 } from './incremental-syntax-tokenizer'
 import type { SyntaxHighlighter, SyntaxHighlightState } from './syntax-highlighter'
 
-type Paint = { open: boolean }
-
 function paint(line: string, open: boolean): { color: string; open: boolean } {
   return { color: open ? '#c00' : '#08f', open: line.includes('`') ? !open : open }
 }
@@ -35,6 +33,19 @@ function fullTokenization(
   })
 }
 
+function paintOpen(state: SyntaxHighlightState | undefined): boolean {
+  if (state !== undefined && 'open' in state && typeof state.open === 'boolean') {
+    return state.open
+  }
+  return false
+}
+
+function paintState(open: boolean): SyntaxHighlightState {
+  const state = { open }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the fake highlighter's resume flag is not a TextMate stack; the tokenizer only passes it back.
+  return state as SyntaxHighlightState
+}
+
 function view(
   progress: SyntaxProgress
 ): { start: number; ending: string; content: string; color: string | undefined }[] {
@@ -53,13 +64,13 @@ describe('createIncrementalSyntaxTokenizer', () => {
   const highlight: SyntaxHighlighter = (code, _theme, state) => {
     now += 1000
     calls += 1
-    let open = (state as unknown as Paint | undefined)?.open ?? false
+    let open = paintOpen(state)
     const lines = code.split('\n').map((line) => {
       const painted = paint(line, open)
       open = painted.open
       return line ? [{ content: line, offset: 0, color: painted.color, fontStyle: 0 }] : []
     })
-    return { lines, state: { open } as unknown as SyntaxHighlightState, outcome: 'ok' }
+    return { lines, state: paintState(open), outcome: 'ok' }
   }
 
   const drain = (

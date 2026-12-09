@@ -2,6 +2,7 @@ import React from 'react'
 import type { Nodes, Root } from 'mdast'
 import Markdown from 'react-markdown'
 import { unified, type Processor } from 'unified'
+import type { VFile } from 'vfile'
 import remarkParse from 'remark-parse'
 import type { CommentMarkdownExtension } from './CommentMarkdown'
 import type { FileLinkExists } from '../../../../shared/native-chat/file-access/native-chat-file-link-tree'
@@ -21,14 +22,14 @@ import {
 type RemarkPlugins = NonNullable<React.ComponentProps<typeof Markdown>['remarkPlugins']>
 type RehypePlugins = NonNullable<React.ComponentProps<typeof Markdown>['rehypePlugins']>
 
-const fileLinkExistsByFile = new WeakMap<object, FileLinkExists>()
+const fileLinkExistsByFile = new WeakMap<VFile, FileLinkExists>()
 const fileLinkCandidateByTree = new WeakMap<Root, boolean>()
 
 const INLINE_BLOCK_STARTER = /^ {0,3}[`~#>*+\-_=|<[0-9]/
 const UNSAFE_INLINE_DELTA = /[\r\n<>]/
 const UNSAFE_INLINE_MATH_DELTA = /[\r\n<>$\\]/
 
-export function readFileLinkExistsForFile(file: object | undefined): FileLinkExists | undefined {
+export function readFileLinkExistsForFile(file: VFile | undefined): FileLinkExists | undefined {
   return file ? fileLinkExistsByFile.get(file) : undefined
 }
 
@@ -208,7 +209,7 @@ export const MemoizedMarkdown = React.memo(function DeferredMarkdown({
     const base = props.remarkPlugins ?? []
     const prefix: RemarkPlugins = fileLinkExists
       ? [
-          () => (_tree: unknown, file: object) => {
+          () => (_tree: unknown, file: VFile) => {
             fileLinkExistsByFile.set(file, fileLinkExists)
           }
         ]

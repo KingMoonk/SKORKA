@@ -1,5 +1,5 @@
 import type { Page } from '@stablyai/playwright-test'
-import type {} from '../../../../../src/preload/api-types'
+import '../../../../../src/preload/api-types'
 import type { P2Probe } from './probe'
 
 export async function installP2Probe(page: Page): Promise<void> {

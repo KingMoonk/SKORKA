@@ -1,4 +1,12 @@
-import { useCallback, useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react'
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type RefObject
+} from 'react'
+import { nativeChatScrollBucket, preserveScrollBucketIdentity } from './native-chat-scroll-bucket'
 import type { ProgrammaticScrollMarks } from '@/lib/list-interaction/virtualized-scrolling/programmatic-scroll-marks'
 import { geometryOf, type ScrollGeometry } from '../scroll/native-chat-autoscroll'
 
@@ -80,21 +88,22 @@ export function useNativeChatRangeExtractor(pinned: ReadonlySet<number>): {
   virtualizerRef: MutableRefObject<NativeChatRangeVirtualizer | null>
 } {
   const virtualizerRef = useRef<NativeChatRangeVirtualizer | null>(null)
-  const instance = virtualizerRef.current
-  const startSize =
-    instance?.range != null ? (instance.measurementsCache[instance.range.startIndex]?.size ?? 0) : 0
-  const scrollBucket =
-    startSize > NATIVE_CHAT_WINDOW_OVERSCAN_PX
-      ? Math.floor((instance?.scrollOffset ?? 0) / NATIVE_CHAT_WINDOW_OVERSCAN_PX)
-      : 0
+  const [scrollBucket, setScrollBucket] = useState(0)
+  const setScrollBucketRef = useRef(setScrollBucket)
+  useLayoutEffect(() => {
+    const next = nativeChatScrollBucket(virtualizerRef.current, NATIVE_CHAT_WINDOW_OVERSCAN_PX)
+    setScrollBucketRef.current((current) => (current === next ? current : next))
+  })
   const rangeExtractor = useCallback(
     (range: NativeChatWindowRange) =>
-      nativeChatTranscriptRange(
-        range,
-        pinned,
-        nativeChatOverscanBoundsFromVirtualizer(virtualizerRef.current)
+      preserveScrollBucketIdentity(
+        nativeChatTranscriptRange(
+          range,
+          pinned,
+          nativeChatOverscanBoundsFromVirtualizer(virtualizerRef.current)
+        ),
+        scrollBucket
       ),
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- scrollBucket forces getVirtualIndexes to re-run inside tall rows
     [pinned, scrollBucket]
   )
   return { rangeExtractor, virtualizerRef }

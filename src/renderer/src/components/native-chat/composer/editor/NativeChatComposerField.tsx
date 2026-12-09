@@ -126,12 +126,12 @@ export function NativeChatComposerField({
     editorDraftRef.current = value
     onDraftChange(value, input)
   })
-  const liveHandlers = useRef({ onDraftChange, onKeyDown })
-  liveHandlers.current = { onDraftChange, onKeyDown }
+  const publishDraftChange = useLatestHandler(onDraftChange)
+  const publishKeyDown = useLatestHandler(onKeyDown)
   const publishDraft = (input: NativeChatComposerInput): void =>
     flushSync(() =>
       flushNativeChatComposerDraftView(draftScopeKey, input.value, (value) =>
-        liveHandlers.current.onDraftChange(value, input)
+        publishDraftChange(value, input)
       )
     )
   const editorSelect = useLatestHandler(onTextareaSelect)
@@ -162,7 +162,7 @@ export function NativeChatComposerField({
         imeEnterGesture.isComposing
       )
     ) {
-      liveHandlers.current.onKeyDown(event)
+      publishKeyDown(event)
     }
   })
   const acceptSuggestion = useLatestHandler(() => {

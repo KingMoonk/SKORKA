@@ -47,8 +47,7 @@ export function NativeChatRunningTurnControls({
     <Button
       type="button"
       variant="composer-secondary"
-      size="pill"
-      className="h-8 border border-border px-2.5 pointer-coarse:h-10"
+      size="composer-pill"
       data-native-chat-send-mode={mode}
       {...(preview ? { 'data-native-chat-steer-preview': preview } : {})}
       aria-label={blockedReason ?? label}
