@@ -42,7 +42,10 @@ import { rehypeTaskCheckboxGap } from './markdown-text-direction'
 import {
   MemoizedMarkdown,
   useMarkdownBlocks,
-  markdownBlockContent
+  markdownBlockContent,
+  blockHasFileLinkCandidate,
+  isOpenFencedCodeBlock,
+  readFileLinkExistsForFile
 } from './comment-markdown-block-pipeline'
 import {
   linkGitHubReferences,
@@ -60,11 +63,17 @@ const commentMarkdownFileUriUrlTransform: UrlTransform = (value, key, node) => {
   return commentMarkdownUrlTransform(value, key, node)
 }
 
+const NOOP_FILE_LINK_EXISTS: FileLinkExists = () => false
+
 function remarkNativeChatFileLinks(
-  exists: FileLinkExists,
   windowsHost: boolean
-): () => (tree: Parameters<typeof linkNativeChatFilePaths>[0]) => void {
-  return () => (tree) => linkNativeChatFilePaths(tree, exists, windowsHost)
+): () => (tree: Parameters<typeof linkNativeChatFilePaths>[0], file?: object) => void {
+  return () => (tree, file) => {
+    const exists = readFileLinkExistsForFile(file)
+    if (exists) {
+      linkNativeChatFilePaths(tree, exists, windowsHost)
+    }
+  }
 }
 
 export function remarkGitHubReferences(
@@ -216,9 +225,7 @@ const CommentMarkdown = React.memo(
       const basePlugins = singleTildeStrikethrough
         ? htmlPlugins
         : [...htmlPlugins, doubleTildeStrikethrough]
-      const plugins = fileLinkExists
-        ? [...basePlugins, remarkNativeChatFileLinks(fileLinkExists, fileLinkWindowsHost)]
-        : basePlugins
+      const plugins = [...basePlugins, remarkNativeChatFileLinks(fileLinkWindowsHost)]
       const withMath: RemarkPlugins = math ? [...plugins, remarkChatMath] : plugins
       const withFences = trackCodeFences ? [...withMath, remarkMarkdownClosingFence] : withMath
       const withExtension = extension ? [...withFences, ...extension.remarkPlugins] : withFences
@@ -227,7 +234,6 @@ const CommentMarkdown = React.memo(
         : withExtension
     }, [
       extension,
-      fileLinkExists,
       fileLinkWindowsHost,
       githubRepo,
       linkQualifiedGitHubReferences,
@@ -236,6 +242,7 @@ const CommentMarkdown = React.memo(
       singleTildeStrikethrough,
       unknownHtmlAsText
     ])
+    const deferredFileLinkExists = React.useDeferredValue(fileLinkExists)
     const blocks = useMarkdownBlocks(
       content,
       growing,
@@ -284,15 +291,24 @@ const CommentMarkdown = React.memo(
                     ? Math.min(block.text.length, Math.max(0, fadeFrom - block.start))
                     : undefined
                 const authored = markdownBlockContent(block)
+                const isLastBlock = index === blocks.length - 1
+                const blockFileLinkExists = !fileLinkExists
+                  ? undefined
+                  : isLastBlock
+                    ? fileLinkExists
+                    : blockHasFileLinkCandidate(block)
+                      ? deferredFileLinkExists
+                      : NOOP_FILE_LINK_EXISTS
                 return (
                   <CommentMarkdownBlockLineContext.Provider key={block.start} value={block.line}>
                     <MemoizedMarkdown
                       block={block.tree ? block : undefined}
                       remarkPlugins={activeRemarkPlugins}
                       rehypePlugins={activeRehypePlugins}
+                      fileLinkExists={blockFileLinkExists}
                       math={math}
                       fadeFrom={blockFadeFrom}
-                      fadeSettled={!held && index < blocks.length - 1}
+                      fadeSettled={!held && !isLastBlock}
                       fadeBase={block.start}
                       authoredCodeFenceSource={trackCodeFences ? block.text : undefined}
                       {...(held
@@ -308,7 +324,7 @@ const CommentMarkdown = React.memo(
                           : commentMarkdownUrlTransform
                       }
                     >
-                      {growing && index === blocks.length - 1 && !block.literalMath
+                      {growing && isLastBlock && !block.literalMath && !isOpenFencedCodeBlock(block)
                         ? remend(authored, {
                             linkMode: 'text-only',
                             ...(math ? { katex: false, inlineKatex: false } : {})
