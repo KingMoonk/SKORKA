@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import {
   ORCHESTRATION_PEER_BOT_MAIL_RUNTIME_CAPABILITY,
   ORCHESTRATION_PEER_MAIL_FILES_RUNTIME_CAPABILITY,
+  ORCHESTRATION_PEER_MAIL_MEDIA_RUNTIME_CAPABILITY,
   ORCHESTRATION_PEER_MAIL_RUNTIME_CAPABILITY,
   ORCHESTRATION_PEER_MAIL_TYPES_RUNTIME_CAPABILITY,
   ORCHESTRATION_TEAMMATE_PEER_MAIL_RUNTIME_CAPABILITY
@@ -101,7 +102,7 @@ export async function requirePeerMailServer(
   selector: string,
   toBot = false,
   type?: z.infer<typeof PeerMailMessageType>
-): Promise<OrchestrationWorkerServer & { takesFiles: boolean }> {
+): Promise<OrchestrationWorkerServer & { takesFiles: boolean; takesMedia: boolean }> {
   const server = await runtime.resolveOrchestrationWorkerServer(selector)
   const status = RuntimeStatusCapabilities.safeParse(
     await runtime.callOrchestrationWorkerServer(
@@ -156,9 +157,13 @@ export async function requirePeerMailServer(
       { ...NOTHING_SENT, server: server.name }
     )
   }
+  const capabilities = status.data.capabilities
+  const takesMedia =
+    capabilities?.includes(ORCHESTRATION_PEER_MAIL_MEDIA_RUNTIME_CAPABILITY) === true
+  // Bot-item files still go to a host that only advertises peer-mail-files.v1.
   const takesFiles =
-    status.data.capabilities?.includes(ORCHESTRATION_PEER_MAIL_FILES_RUNTIME_CAPABILITY) === true
-  return { ...server, takesFiles }
+    takesMedia || capabilities?.includes(ORCHESTRATION_PEER_MAIL_FILES_RUNTIME_CAPABILITY) === true
+  return { ...server, takesFiles, takesMedia }
 }
 
 /** The pairing credential the server knows this Orca by; a re-pair starts new conversations under it. */

@@ -8,6 +8,13 @@ import type { MessageRow } from '../../db/orchestration-records'
 import { presentImportedPeerItem } from '../../mailbox/formatting/imported-peer-item-presentation'
 import { peerMailLocalRecipient } from './peer-mail-delivery'
 import { settlePeerQuestionsOut } from './peer-questions-out'
+import { getAgentSessionAttachmentStore } from '../../../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
+import { localizePeerMailAttachments } from '../../../rpc/methods/orchestration/messaging/peer-mail-attachment-pull'
+import {
+  claimMailAttachments,
+  MailAttachmentRejected,
+  mailDeliveryFromAttachments
+} from '../../../rpc/methods/orchestration/messaging/peer-mail-media-store'
 
 /** Stores a reply on a conversation this Orca opened, once; a replay finds the stored row. Pulled
  *  from a paired server, or returned by a paired computer whose agents this Orca's agents asked. */
@@ -26,20 +33,27 @@ export function storePeerReply(
     handle,
     keepLegacyAttachedRouting: true
   })
-  const { from, body, ...carried } = presentImportedPeerItem({ kind: 'peer_mail', ...payload })
+  const presented = presentImportedPeerItem({ kind: 'peer_mail', ...payload })
+  const admitted = admitReplyAttachments(payload.attachments, {
+    body: presented.body,
+    to: recipient.ok ? recipient.to : handle,
+    payload: presented.payload
+  })
+  const { from, body: _presentedBody, payload: _presentedPayload, ...carried } = presented
   const stored = db.insertPeerMailMessage({
     conversationId: conversation.conversation_id,
     remoteParty: payload.fromAddress,
     message: {
       id: messageId,
+      ...carried,
       from,
       to: recipient.ok ? recipient.to : handle,
       subject: payload.subject,
-      body,
+      body: admitted.body,
+      ...(admitted.payload !== undefined ? { payload: admitted.payload } : {}),
       threadId: payload.threadId ?? undefined,
       replyTo: payload.replyTo,
-      runId: recipient.ok ? recipient.runId : undefined,
-      ...carried
+      runId: recipient.ok ? recipient.runId : undefined
     },
     // The reply and the question it settles commit together, so a replay finds both done.
     onFirstStore: () => settlePeerQuestionsOut(db, conversation.conversation_id, payload)
@@ -49,12 +63,12 @@ export function storePeerReply(
 
 /** Stores a reply pulled from a paired server once; a replay after a crash before the ack finds the
  *  stored row. One nothing here can read is dropped, so acknowledging keeps the server's queue moving. */
-export function storePulledPeerReply(
+export async function storePulledPeerReply(
   runtime: OrcaRuntimeService,
   db: OrchestrationDb,
   environmentId: string,
   item: { conversationId: string; messageId: string; payload: string }
-): MessageRow | undefined {
+): Promise<MessageRow | undefined> {
   const conversation = db.getPeerMailConversation(item.conversationId)
   const payload = PeerMailRelayPayload.safeParse(safeJson(item.payload))
   if (
@@ -65,7 +79,47 @@ export function storePulledPeerReply(
     console.warn(`[orchestration] Dropped unreadable reply ${item.messageId} from ${environmentId}`)
     return undefined
   }
-  return storePeerReply(runtime, db, conversation, item.messageId, payload.data)
+  const data = await localizePeerMailAttachments(runtime, environmentId, payload.data)
+  const stored = storePeerReply(runtime, db, conversation, item.messageId, data)
+  if (stored && data.attachments?.length) {
+    const root = getAgentSessionAttachmentStore()?.rootDir
+    if (root) {
+      const delivered = mailDeliveryFromAttachments(root, data.attachments, {
+        body: data.body,
+        to: stored.to_handle,
+        settled: 'delivered'
+      })
+      await claimMailAttachments(delivered.sessionId, delivered.body ?? '', delivered.images)
+    }
+  }
+  return stored
+}
+
+function admitReplyAttachments(
+  attachments: readonly string[] | undefined,
+  mail: { body: string; to: string; payload?: string }
+): { body: string; payload?: string } {
+  if (!attachments?.length) {
+    return { body: mail.body, payload: mail.payload }
+  }
+  const root = getAgentSessionAttachmentStore()?.rootDir
+  if (!root) {
+    console.warn('[orchestration] Dropped reply attachments: this host has no attachment store')
+    return { body: mail.body, payload: mail.payload }
+  }
+  try {
+    const delivered = mailDeliveryFromAttachments(root, attachments, {
+      ...mail,
+      settled: 'delivered'
+    })
+    return { body: delivered.body ?? mail.body, payload: delivered.payload }
+  } catch (error) {
+    if (error instanceof MailAttachmentRejected) {
+      console.warn(`[orchestration] Dropped reply attachments: ${error.message}`)
+      return { body: mail.body, payload: mail.payload }
+    }
+    throw error
+  }
 }
 
 function safeJson(value: string): unknown {

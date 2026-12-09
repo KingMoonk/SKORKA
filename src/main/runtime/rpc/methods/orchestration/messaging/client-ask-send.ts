@@ -38,10 +38,10 @@ import {
 } from '../../../../../../shared/rpc-contract/orchestration/orchestration-peer-mail-params'
 import { recordReceiptBeforeNudge } from './mutation-replay-nudge'
 import type { SendParams } from './send-params'
-import type { SendRecipientWarning } from './recipient-routing'
 import { peerMailLocalCaller } from './peer-mail-local-caller'
 import { peerMailSendingAskers } from './peer-mail-sending-askers'
 import { clientAskCard } from './client-ask-card'
+import { stageMailFilesForPeer } from './peer-mail-media-store'
 
 const NOTHING_SENT = { effectsApplied: false } as const
 
@@ -124,6 +124,16 @@ export async function sendClientAsk(args: {
     { installationId: client.installationId, computer: client.name },
     client.bots
   )
+  // Checked before the conversation is opened, so a bad file leaves nothing queued.
+  let attachments: string[] | undefined
+  if (params.files?.length) {
+    try {
+      attachments = await stageMailFilesForPeer(runtime, params.files)
+    } catch (error) {
+      card.refused(error)
+      throw error
+    }
+  }
   const db = runtime.getOrchestrationDb()
   const environmentId = clientEnvironmentId(client.deviceId, client.installationId)
   const conversation = db.openHomePeerMailConversation({
@@ -143,6 +153,7 @@ export async function sendClientAsk(args: {
     ...(params.threadId ? { threadId: params.threadId } : {}),
     sender: peerMailSender(runtime, caller.address),
     ...(askers ? { askers } : {}),
+    ...(attachments?.length ? { attachments } : {}),
     rootSession: clientAskRootSession(db, caller.address)
   }
   await bindGroupPeerMail(id)
@@ -171,16 +182,6 @@ export async function sendClientAsk(args: {
     throw error
   }
   card.write({ messageId: id })
-  // That computer can't take uploads from here, so files never travel this way.
-  const warnings: SendRecipientWarning[] = params.files?.length
-    ? [
-        {
-          code: 'files_not_sent',
-          recipient: to,
-          message: `${client.name} can't receive files from this Orca, so the message went without them.`
-        }
-      ]
-    : []
   return recordReceiptBeforeNudge(
     args.recordMutationReceipt,
     {
@@ -188,8 +189,7 @@ export async function sendClientAsk(args: {
       client: client.name,
       ...(parseBotAddress(to) !== null && sentRequestAwaitsWord(type.data)
         ? { next: BOT_REQUEST_UNREAD_NOTE_PAIRED }
-        : {}),
-      ...(warnings.length > 0 ? { warnings } : {})
+        : {})
     },
     () => notifyPeerMailQueued(db.db),
     { kind: 'messages', targets: [] }

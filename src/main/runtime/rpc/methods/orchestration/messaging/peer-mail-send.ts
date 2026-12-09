@@ -27,7 +27,7 @@ import {
   sentRequestAwaitsWord
 } from '../../../../../bots/bot-request-pending-view'
 import type { SendRecipientWarning } from './recipient-routing'
-import { uploadPeerMailFiles } from './peer-mail-files'
+import { assertReadableMailFiles, uploadPeerMailFiles } from './peer-mail-files'
 import { PeerMailMessageType } from '../../../../../../shared/rpc-contract/orchestration/orchestration-peer-mail-params'
 import {
   forgetPeerQuestionOut,
@@ -82,6 +82,9 @@ export async function sendPeerMail(args: {
     ...params,
     to
   })
+  if (params.files?.length) {
+    await assertReadableMailFiles(params.files)
+  }
   const conversation = runtime.getOrchestrationDb().openHomePeerMailConversation({
     environmentId: server.environmentId,
     peerFingerprint: peerMailPairing(server),
@@ -89,11 +92,20 @@ export async function sendPeerMail(args: {
     localPaneKey: caller.paneKey
   })
   const id = peerMailMessageId(args.orchestrationMutation)
-  // An Orca from before files keeps the words and drops the files, so they go only where they're taken.
-  const files = server.takesFiles ? params.files : undefined
-  const attachments = await uploadPeerMailFiles(runtime, server, { ...params, files })
+  // An older Orca keeps the words and drops the files. Bot-item files need peer-mail-files or
+  // peer-mail-media; files for any other agent need peer-mail-media.
+  const botItemFiles =
+    params.item !== undefined && params.to !== undefined && parseBotAddress(params.to) !== null
+  const acceptsFiles = botItemFiles ? server.takesFiles : server.takesMedia
+  const files = acceptsFiles ? params.files : undefined
+  const attachments = await uploadPeerMailFiles(runtime, server, {
+    to: params.to,
+    item: params.item,
+    files,
+    peerMail: acceptsFiles && !botItemFiles
+  })
   const warnings: SendRecipientWarning[] =
-    params.files?.length && !server.takesFiles
+    params.files?.length && !acceptsFiles
       ? [
           {
             code: 'files_not_sent',

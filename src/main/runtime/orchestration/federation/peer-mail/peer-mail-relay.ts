@@ -337,7 +337,7 @@ export class PeerMailRelay {
         deletedChat: deletedCoordinatorChat
       })
     }
-    const stored = storePulledPeerReply(this.runtime, db, environmentId, item)
+    const stored = await storePulledPeerReply(this.runtime, db, environmentId, item)
     return stored ? { to: stored.to_handle, type: stored.type } : undefined
   }
 }

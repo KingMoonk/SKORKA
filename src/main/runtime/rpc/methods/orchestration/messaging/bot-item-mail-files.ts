@@ -14,6 +14,7 @@ import {
 import { OrchestrationError } from '../../../../orchestration/orchestration-error'
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import { botChatTakingMail } from '../../bots-chats'
+import { admitCommittedMailAttachments } from './peer-mail-media-store'
 
 type ItemMail = {
   to: string
@@ -36,11 +37,24 @@ export async function withItemMailFiles<T extends ItemMail>(
   }
   const name = parseBotAddress(mail.to)
   const bot = name === null ? undefined : botOfAddress(runtime.bots.list(), name)
-  if (mail.params.item === undefined || !bot) {
+  if (!bot) {
     throw new OrchestrationError(
       'invalid_argument',
-      "--file goes with --to bot:<name> --item <n>: the files go to that item's chat, or the Home Chat once that chat is closed. Nothing was sent."
+      '--file sends with --to bot:<name>, dispatch:<id>, term_… or orca_session_id:…. Nothing was sent.',
+      { effectsApplied: false }
     )
+  }
+  if (uploaded.length > 0) {
+    const root = getAgentSessionAttachmentStore()?.rootDir
+    if (!root) {
+      throw new OrchestrationError(
+        'invalid_argument',
+        'Chat attachments are not available on this host. Nothing was sent.',
+        { effectsApplied: false }
+      )
+    }
+    // Only committed files in this store are named. A caller's path outside it is refused.
+    admitCommittedMailAttachments(root, uploaded, 'sent')
   }
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
   const others = uploaded.filter((path) => !isAgentInlineImagePath(path))

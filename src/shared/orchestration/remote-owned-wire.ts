@@ -48,7 +48,9 @@ export const RemoteOwnedWorkerMail = lazyZodSchema(() =>
       priority: z.enum(['normal', 'high', 'urgent']),
       threadId: z.string().nullable(),
       /** The message a reply answers; an older server omits it. */
-      replyTo: z.string().nullable().optional()
+      replyTo: z.string().nullable().optional(),
+      /** Store paths on the receiving Orca. An older home ignores them. */
+      attachments: z.array(z.string().min(1).max(4096)).max(30).optional()
     }),
     dispatchId: z.string().min(1).nullable(),
     taskId: z.string().min(1).nullable()

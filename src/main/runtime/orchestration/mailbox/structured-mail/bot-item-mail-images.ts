@@ -1,11 +1,10 @@
-// An owner's item comment images ride its mail's payload, as do the images sent with mail about an item
-// (`send --item --file`); a structured chat gets them as image blocks, as chat sends a pasted image.
-// Only payloads Orca writes carry them (item mail, and a bot request's), and only this host's committed
-// store images pass, the same admission the comment had.
+// Item-comment images and bot-request images ride `images`. Agent and peer mail Orca admitted rides
+// `mailImages`. A structured chat gets either as image blocks. Only this host's committed store
+// images pass, so a caller-supplied path outside the store is never drawn.
 import { AGENT_SESSION_MESSAGE_IMAGE_MAX_COUNT } from '../../../../../shared/agent-session/agent-session-attachments'
 import { isAgentInlineImagePath } from '../../../../../shared/native-chat/input/composer/agent-inline-image-types'
 import { BOT_ITEM_MAIL_SENDER } from '../../../../../shared/bots/bot-item-mail-sender'
-import { parseAgentSessionAttachmentStorePath } from '../../../../native-chat/agent-session-attachments/agent-session-attachment-references'
+import { readStoreAttachment } from '../../../../native-chat/agent-session-attachments/agent-session-attachment-committed'
 import { getAgentSessionAttachmentStore } from '../../../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
 import type { MessageRow } from '../../db/orchestration-records'
 
@@ -25,15 +24,16 @@ export function botItemMailImageBlocks(
   if (typeof payload !== 'object' || payload === null) {
     return []
   }
-  // A bot request's payload is Orca's own, never the sender's.
-  const orcas = message.from_handle === BOT_ITEM_MAIL_SENDER || 'botRequest' in payload
-  const images = orcas && 'images' in payload ? payload.images : null
+  const record = payload as Record<string, unknown>
+  // `images` is only Orca's item mail or a bot request. `mailImages` is Orca's agent-mail list.
+  const trustedBot = message.from_handle === BOT_ITEM_MAIL_SENDER || 'botRequest' in record
+  const images = trustedBot && 'images' in record ? record.images : record.mailImages
   return (Array.isArray(images) ? images : [])
     .filter(
       (path): path is string =>
         typeof path === 'string' &&
         isAgentInlineImagePath(path) &&
-        parseAgentSessionAttachmentStorePath(root, path) !== null
+        readStoreAttachment(root, path).kind === 'ok'
     )
     .slice(0, AGENT_SESSION_MESSAGE_IMAGE_MAX_COUNT)
     .map((path) => ({ type: 'image-ref', path }))

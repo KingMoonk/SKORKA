@@ -6,7 +6,6 @@ import { lstat } from '../../filesystem/asar-transparent-fs'
 import {
   AGENT_SESSION_ATTACHMENT_CHUNK_BYTES,
   AGENT_SESSION_ATTACHMENT_MAX_BYTES,
-  agentSessionAttachmentUploadDestination,
   agentSessionPastedImageName,
   base64DecodedByteLength,
   type AgentSessionAttachmentClipboardTarget,
@@ -41,6 +40,10 @@ import {
   streamAgentSessionAttachmentUpload,
   type AttachmentUploadBody
 } from './agent-session-attachment-upload-stream-client'
+import {
+  attachmentUploadStartParams,
+  type AgentSessionAttachmentUploadDestination
+} from './agent-session-attachment-upload-destination'
 
 const ATTACHMENT_CALL_TIMEOUT_MS = 30_000
 const STREAM_FRAMES = {
@@ -113,7 +116,7 @@ type AttachmentUploadOptions = {
 /** Abort failed transfers so the server frees their slots and part files. */
 async function uploadAttachment(
   call: AgentSessionAttachmentCall,
-  sessionId: string,
+  destination: AgentSessionAttachmentUploadDestination,
   file: { name: string; byteLength: number },
   writeBody: AttachmentUploadBody,
   options?: AttachmentUploadOptions
@@ -129,7 +132,7 @@ async function uploadAttachment(
     // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: uploadStart's handler returns this shape.
     (await call(
       'agentSessionAttachment.uploadStart',
-      { ...agentSessionAttachmentUploadDestination(sessionId), ...file },
+      attachmentUploadStartParams(destination, file),
       { timeoutMs: controlTimeoutMs }
     )) as AgentSessionAttachmentUploadStartResult
   const { uploadId } = await (options?.slotGate
@@ -189,14 +192,14 @@ async function uploadAttachment(
 /** A buffer into a chat's store on the host `call` reaches, in the chunks a paste uses. */
 export function uploadBufferWith(
   call: AgentSessionAttachmentCall,
-  sessionId: string,
+  destination: AgentSessionAttachmentUploadDestination,
   name: string,
   buffer: Buffer,
   options?: Omit<AttachmentUploadOptions, 'slotGate'>
 ): Promise<AgentSessionAttachmentUploadCommitResult> {
   return uploadAttachment(
     call,
-    sessionId,
+    destination,
     { name, byteLength: buffer.byteLength },
     async (appendSlice, signal, streamed) => {
       const sliceBytes = streamed

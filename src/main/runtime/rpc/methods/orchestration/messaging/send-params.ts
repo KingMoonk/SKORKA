@@ -47,7 +47,8 @@ export const SendParams = lazyZodSchema(() =>
       /** With `to: bot:<name>`, an item number: the mail lands in the chat that owns it. With
        *  `to: dispatch:<id>` of a finished worker, its follow-up is for that item, as `worker-start --item`. */
       item: OptionalString,
-      /** With `item`: files on this computer, sent with the mail into the item's chat. */
+      /** Files on this computer. With a bot item they go to that item's chat; with a bot, Dispatch,
+       *  terminal or session they go to that agent. `--on` and `--on-client` carry them too. */
       files: z.array(z.string().min(1).max(4096)).max(30).optional(),
       // A paired server: this Orca carries the mail there and the replies back (`send --on`).
       on: OptionalString,

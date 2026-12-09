@@ -54,6 +54,14 @@ export const STRUCTURED_AGENT_SESSION_ATTACHMENT_METHODS = [
     share: SHARE_BY_SESSION,
     params: AttachmentUploadStartParams,
     handler: async (params, ctx) => {
+      if ('peerMail' in params) {
+        // A paired Orca staging mail, or the owner. An agent's own CLI uses a chat or an item.
+        if (ctx.clientKind !== 'runtime' || !ctx.pairedDeviceId) {
+          ownerActor(ctx)
+        }
+        const { store, callerKey } = await requireStore(ctx)
+        return store.stageUpload({ callerKey, name: params.name, byteLength: params.byteLength })
+      }
       if ('item' in params) {
         ownerActor(ctx)
         const { runtime } = ctx

@@ -8,6 +8,10 @@ export const PeerMailMessageType = lazyZodSchema(() =>
 
 const LINE = lazyZodSchema(() => z.string().max(500))
 
+function peerMailAttachments() {
+  return z.array(z.string().min(1).max(4096)).max(30).optional()
+}
+
 /** The most agents a paired computer names on a pull as ones this Orca's agents may ask. */
 export const PAIRED_CLIENT_BOTS_MAX = 100
 
@@ -44,8 +48,9 @@ export const PeerMailDeliverParams = lazyZodSchema(() =>
     homeOnceClosed: z.literal(true).optional(),
     /** With a `bot:` address: an item number of that bot's. */
     item: OptionalString,
-    /** With `item`: files the sender uploaded to this Orca's attachment store for the item's chat. */
-    attachments: z.array(z.string().min(1).max(4096)).max(30).optional(),
+    /** Files the sender uploaded to this Orca's attachment store. A bot item uses its chat; any other
+     *  agent uses paths staged with `{ peerMail: true }`. */
+    attachments: peerMailAttachments(),
     sender: PeerMailSender.optional(),
     /** Whom the sending turn acts for, read by the receiver one by one so it drops a kind it doesn't
      *  know; an older Orca omits it. */
@@ -133,7 +138,9 @@ export const PeerMailRelayPayload = lazyZodSchema(() =>
     /** A bot's answer to a request the opening Orca sent, and what the asker does with it. */
     botAnswer: z.object({ requestId: LINE, view: z.record(z.string(), LINE) }).optional(),
     /** A notice that a request the opening Orca sent went unanswered; an older Orca ignores it. */
-    notice: z.object({ requestId: LINE }).optional()
+    notice: z.object({ requestId: LINE }).optional(),
+    /** Store paths on the opener, after it pulled or received the files. An older Orca ignores them. */
+    attachments: peerMailAttachments()
   })
 )
 
@@ -142,8 +149,7 @@ export const PeerMailRelayPayload = lazyZodSchema(() =>
 export const ClientAskPayload = lazyZodSchema(() =>
   PeerMailDeliverParams.omit({
     conversationId: true,
-    messageId: true,
-    attachments: true
+    messageId: true
   }).extend({
     rootSession: z.string().min(1).max(500)
   })
@@ -160,6 +166,8 @@ export const ClientReplyPayload = lazyZodSchema(() =>
     threadId: z.string().nullable(),
     /** The message this answers; an older Orca omits it. */
     replyTo: LINE.optional(),
-    sender: PeerMailSender.optional()
+    sender: PeerMailSender.optional(),
+    /** Store paths on the computer that receives the reply. An older Orca ignores them. */
+    attachments: peerMailAttachments()
   })
 )

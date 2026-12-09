@@ -6,6 +6,11 @@ import { resolveBareOrchestrationRecipient } from '../messaging/recipient-routin
 import { prepareSessionRecipient } from '../messaging/session-recipient'
 import { refuseLegacyAttachedRecipient } from '../messaging/legacy-attachment-recipient-refusal'
 import { admitQueuedTerminalDelivery } from '../messaging/send-delivery-admission'
+import { getAgentSessionAttachmentStore } from '../../../../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
+import {
+  claimMailAttachments,
+  mailDeliveryFromAttachments
+} from '../messaging/peer-mail-media-store'
 
 const NOTHING_DELIVERED = { effectsApplied: false } as const
 
@@ -24,6 +29,7 @@ export async function storePeerMailForAgent<R>(
     | 'priority'
     | 'threadId'
     | 'replyTo'
+    | 'attachments'
   > & {
     to: string
     body: string | undefined
@@ -79,6 +85,27 @@ export async function storePeerMailForAgent<R>(
   )
   // Relayed replies coming home must not stall peer-mail-relay backoff on an unreadable terminal;
   // direct peerMailDeliver calls still refuse permanently unreadable terminals before insert.
+  let body = params.body
+  let payload: string | undefined
+  if (params.attachments?.length) {
+    const root = getAgentSessionAttachmentStore()?.rootDir
+    if (!root) {
+      throw new OrchestrationError(
+        'invalid_argument',
+        'Chat attachments are not available on this host. Nothing was delivered.',
+        NOTHING_DELIVERED
+      )
+    }
+    // Untrusted attachment strings are admitted only when each one is a committed store file.
+    const delivered = mailDeliveryFromAttachments(root, params.attachments, {
+      body,
+      to: recipient.to,
+      settled: 'delivered'
+    })
+    body = delivered.body
+    payload = delivered.payload
+    await claimMailAttachments(delivered.sessionId, body ?? '', delivered.images)
+  }
   const messageType = params.type ?? 'status'
   const takenByWaiter = params.keepLegacyAttachedRouting
     ? runtime.hasMessageWaiterFor(recipient.to, messageType)
@@ -93,7 +120,8 @@ export async function storePeerMailForAgent<R>(
       from: params.senderLabel,
       to: recipient.to,
       subject: params.subject,
-      body: params.body,
+      body,
+      ...(payload ? { payload } : {}),
       type: params.type,
       priority: params.priority,
       threadId: params.threadId,

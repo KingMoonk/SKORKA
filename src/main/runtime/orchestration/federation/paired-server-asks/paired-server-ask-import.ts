@@ -29,6 +29,7 @@ import type { PairedServerAsks } from './paired-server-asks-pull'
 import { notifyPairedServerCardsChanged } from './paired-server-card-notices'
 import { replySubject } from '../../../../../shared/orchestration/mailbox/reply-subject'
 import { lazyZodSchema } from '../../../../../shared/schema/lazy-zod-schema'
+import { localizePeerMailAttachments } from '../../../rpc/methods/orchestration/messaging/peer-mail-attachment-pull'
 
 const Withdrawn = lazyZodSchema(() => z.object({ requestId: z.string().min(1) }))
 
@@ -267,7 +268,7 @@ export async function importPairedServerItem(
     const reply = ClientReplyPayload.safeParse(json)
     if (reply.success && knownConversation(db, asks, item.conversationId)) {
       // A reply on a conversation an agent here took part in goes to that agent with no consent step.
-      const data = plain(reply.data)
+      const data = plain(await localizePeerMailAttachments(runtime, asks.environmentId, reply.data))
       await storePeerMailForAgent(
         runtime,
         {
@@ -279,6 +280,7 @@ export async function importPairedServerItem(
           replyTo: data.replyTo,
           to: data.to,
           body: data.body,
+          attachments: data.attachments,
           peerFingerprint: asks.pairing,
           environmentId: asks.environmentId,
           senderSnapshot: peerMailSenderSnapshot(data.senderLabel, data.sender),
@@ -308,7 +310,8 @@ export async function importPairedServerItem(
     return { card: false }
   }
   openReversedConversation(db, asks, item.conversationId)
-  decideAsk(runtime, db, asks, item, plain(ask.data))
+  const askMail = await localizePeerMailAttachments(runtime, asks.environmentId, ask.data)
+  decideAsk(runtime, db, asks, item, plain(askMail))
   return { card: isHeld(db, item.messageId, 'card') }
 }
 
