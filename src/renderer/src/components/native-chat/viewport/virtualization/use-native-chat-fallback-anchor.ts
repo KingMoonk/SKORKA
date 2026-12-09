@@ -1,6 +1,36 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Virtualizer } from '@tanstack/react-virtual'
+import { nativeChatSlotKey } from '../../conversation/slots/native-chat-transcript-slot-selection'
+import type { NativeChatTranscriptSlot } from '../../conversation/slots/native-chat-transcript-slots'
 import { UNSEEN_SCROLL_PX } from './use-native-chat-scroll-margin'
+
+function sameKeyList(left: readonly string[], right: readonly string[]): boolean {
+  if (left === right) {
+    return true
+  }
+  if (left.length !== right.length) {
+    return false
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false
+    }
+  }
+  return true
+}
+
+/** A new slot array with the same keys keeps one key list, so the virtualizer does not rebuild geometry. */
+export function useStableSlotKeys(
+  keySlots: readonly NativeChatTranscriptSlot[]
+): readonly string[] {
+  const mapped = useMemo(() => keySlots.map(nativeChatSlotKey), [keySlots])
+  const [stable, setStable] = useState(mapped)
+  if (sameKeyList(stable, mapped)) {
+    return stable
+  }
+  setStable(mapped)
+  return mapped
+}
 
 type DrawnRows = {
   keys: readonly string[]
@@ -79,6 +109,10 @@ export function useNativeChatFallbackAnchor({
     const previous = drawnRef.current
     const container = scrollRef.current
     const currentOffset = virtualizer.scrollOffset
+    // Unrelated renders share the key list and offset; scanning the window again only restacks layout.
+    if (previous?.keys === itemKeys && previous.offset === currentOffset) {
+      return
+    }
     // The virtualizer anchors only when the count or an edge key changes; skip jumps still
     // settling and scroll writes it has yet to hear of.
     if (
@@ -112,7 +146,7 @@ export function useNativeChatFallbackAnchor({
       rows: virtualizer
         .getVirtualItems()
         .map((item) => ({ key: String(item.key), start: item.start })),
-      offset: virtualizer.scrollOffset
+      offset: currentOffset
     }
-  })
+  }, [endAlign, isAlignPending, isVisible, itemKeys, renderOffset, scrollRef, virtualizer])
 }

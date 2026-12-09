@@ -8,6 +8,7 @@ import React, {
   useState
 } from 'react'
 import { Maximize2 } from 'lucide-react'
+import { cn } from '@/lib/class-names'
 import '@/assets/mermaid-diagrams.css'
 import {
   mermaidSvgHasAuthoredLabelColors,
@@ -95,6 +96,19 @@ export default function MermaidBlock({
   const reservedSize = renderEnabled && result === null ? readMermaidDiagramSize(content) : null
   const showsPendingContent =
     !reservedSize && (!renderEnabled || result === null) && pendingContent !== undefined
+  const pendingFrameRef = useRef<HTMLDivElement>(null)
+  const [pendingHeight, setPendingHeight] = useState(0)
+  // Hold the source box until the SVG is ready so the swap does not collapse, then jump.
+  useLayoutEffect(() => {
+    const frame = pendingFrameRef.current
+    if (!frame) {
+      return
+    }
+    const height = frame.getBoundingClientRect().height
+    if (height > 0 && height !== pendingHeight) {
+      setPendingHeight(height)
+    }
+  }, [content, pendingHeight, showsPendingContent])
   const view = reservedSize
     ? 'placeholder'
     : showsPendingContent || result === null
@@ -108,7 +122,11 @@ export default function MermaidBlock({
   }, [view])
 
   if (showsPendingContent) {
-    return <>{pendingContent}</>
+    return (
+      <div ref={pendingFrameRef} className={cn('min-h-40', className)}>
+        {pendingContent}
+      </div>
+    )
   }
 
   const diagram = reservedSize ? (
@@ -127,6 +145,13 @@ export default function MermaidBlock({
   ) : (
     <DrawnDiagram svg={result?.svg} />
   )
+  if (pendingHeight > 0) {
+    return (
+      <div className={className} style={{ minHeight: pendingHeight }}>
+        {diagram}
+      </div>
+    )
+  }
   return className ? <div className={className}>{diagram}</div> : diagram
 }
 

@@ -58,18 +58,19 @@ export type FollowIntent = {
   settling: boolean
 }
 
-/** Upward non-programmatic scrolls with unchanged extent detach; detached views rearm while closing on the tail. */
+/** Upward non-programmatic scrolls detach, including while content grows; detached views rearm on the tail. */
 export function nextFollowingEnd(intent: FollowIntent): boolean {
   if (intent.programmatic || intent.settling) {
     return intent.following
   }
   if (intent.following) {
     const { previous, geometry } = intent
+    // Growth in the same frame used to keep follow locked, so a scroll-up snapped back to the end.
     if (
       previous &&
-      previous.scrollHeight === geometry.scrollHeight &&
       previous.clientHeight === geometry.clientHeight &&
-      geometry.scrollTop < previous.scrollTop &&
+      geometry.scrollHeight >= previous.scrollHeight &&
+      geometry.scrollTop < previous.scrollTop - 2 &&
       !isNearBottom(geometry, NATIVE_CHAT_FOLLOW_REARM_PX)
     ) {
       return false

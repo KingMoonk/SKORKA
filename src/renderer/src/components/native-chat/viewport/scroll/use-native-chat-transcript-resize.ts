@@ -23,7 +23,9 @@ export function useNativeChatTranscriptResize({
     if (!element || typeof ResizeObserver === 'undefined') {
       return
     }
-    const observer = new ResizeObserver(() => {
+    let frameId = 0
+    const flush = (): void => {
+      frameId = 0
       if (!isVisibleRef.current) {
         return
       }
@@ -33,6 +35,13 @@ export function useNativeChatTranscriptResize({
         scrollToEndWhenMeasurable()
       }
       syncScrollState()
+    }
+    // One pin per frame: height animations and streaming wraps otherwise restack the transcript.
+    const observer = new ResizeObserver(() => {
+      if (frameId !== 0) {
+        return
+      }
+      frameId = requestAnimationFrame(flush)
     })
     // Observe content growth as well as viewport reflows; fixed viewport size misses streaming height changes.
     observer.observe(element)
@@ -44,7 +53,12 @@ export function useNativeChatTranscriptResize({
         observer.observe(frame, { box: 'border-box' })
       }
     }
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (frameId !== 0) {
+        cancelAnimationFrame(frameId)
+      }
+    }
   }, [
     contentRef,
     scrollRef,

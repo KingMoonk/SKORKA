@@ -10,7 +10,8 @@ export function NativeChatExpandable({
 }): React.JSX.Element {
   return (
     <Collapsible open={open}>
-      <CollapsibleContent animation="height">{children}</CollapsibleContent>
+      {/* Opacity only: animating height resizes the virtualized row on every frame. */}
+      <CollapsibleContent animation="fade">{children}</CollapsibleContent>
     </Collapsible>
   )
 }

@@ -54,10 +54,17 @@ const DIFF_STYLE: React.CSSProperties & Record<`--${string}`, string> = {
   '--diffs-bg-deletion-emphasis-override': 'var(--diff-removed-emphasis)'
 }
 
+/** Shadow-DOM line nodes past this belong in the windowed view, not a full `<FileDiff>` mount. */
+const LARGE_DIFF_LINES = 1000
+
 /** Line numbers are decoration a screen reader would read ahead of the code; region breaks get the old row's label. */
 function labelRenderedDiff(host: HTMLElement, phase: PostRenderPhase, gapLabel: string): void {
+  // Updates repeat the same walk; labels are applied on the first mount.
+  if (phase !== 'mount') {
+    return
+  }
   const root = host.shadowRoot
-  if (phase === 'unmount' || !root) {
+  if (!root) {
     return
   }
   for (const gutter of root.querySelectorAll('[data-gutter]')) {
@@ -77,8 +84,20 @@ export default function NativeChatDiffCardBody({
 }): React.JSX.Element | null {
   // A highlighter that cannot load (a stale or offline web client) would never draw the rows.
   const highlighterFailed = useNativeChatDiffHighlighterFailed()
-  const converted = nativeChatEditFileDiff(file)
-  const pool = useNativeChatDiffWorkerPool(highlighterFailed ? undefined : converted?.diff)
+  const converted = useMemo(() => nativeChatEditFileDiff(file), [file])
+  const large = file.lines.length > LARGE_DIFF_LINES
+  const plainLines = useMemo(
+    () =>
+      highlighterFailed || large
+        ? file.lines.map((line) =>
+            line.kind === 'gap'
+              ? { kind: 'meta' as const, text: '⋯' }
+              : { kind: line.kind, text: line.text }
+          )
+        : null,
+    [file.lines, highlighterFailed, large]
+  )
+  const pool = useNativeChatDiffWorkerPool(highlighterFailed || large ? undefined : converted?.diff)
   const t = useTranslate()
   const gapLabel = t('components.native-chat.tool.diffGap', 'Lines not shown')
   const options = useMemo(
@@ -90,18 +109,18 @@ export default function NativeChatDiffCardBody({
     }),
     [converted?.showLineNumbers, gapLabel]
   )
-  useEffect(() => warmNativeChatDiffHighlighter(file.path), [file.path])
+  useEffect(() => {
+    if (!large) {
+      warmNativeChatDiffHighlighter(file.path)
+    }
+  }, [file.path, large])
   if (!converted) {
     return null
   }
-  if (highlighterFailed) {
+  if (plainLines) {
     return (
       <div className="ml-6 mt-1 max-h-72 overflow-auto scrollbar-sleek">
-        <NativeChatDiffView
-          lines={file.lines.map((line) =>
-            line.kind === 'gap' ? { kind: 'meta', text: '⋯' } : { kind: line.kind, text: line.text }
-          )}
-        />
+        <NativeChatDiffView lines={plainLines} />
       </div>
     )
   }
