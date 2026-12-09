@@ -47,6 +47,7 @@ export function writeReport(
     `- Mode: ${report.mode}${report.baselineOnly ? ' (baseline-only, gate failures do not fail the process)' : ''}`,
     `- Git SHA: \`${report.gitSha}\``,
     `- Host: ${report.host.platform} ${report.host.release}, ${report.host.cpuCount}x ${report.host.cpuModel}, ${report.host.totalMemMb} MB RAM`,
+    `- Idle rAF p50: ${report.host.idleRafP50 ?? 'n/a'} ms`,
     `- Overall: ${report.passed ? 'pass' : 'fail'}`,
     '',
     '| Scenario | Metric | Measured | Gate | Result |',

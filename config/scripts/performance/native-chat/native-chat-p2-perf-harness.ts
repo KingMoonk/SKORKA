@@ -138,7 +138,7 @@ async function main(): Promise<void> {
       mode,
       baselineOnly,
       gitSha: arm.sha,
-      host: hostInfo(),
+      host: { ...hostInfo(), idleRafP50: launched.idleRafP50 },
       passed,
       scenarios
     }

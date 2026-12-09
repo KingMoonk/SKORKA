@@ -98,13 +98,14 @@ export async function runTtft(h: Harness): Promise<ScenarioResult> {
   const main: number[] = []
   for (let index = 0; index < 10; index += 1) {
     const marker = `P2-TTFT-${index}`
-    await watchMarkers(h.page, [marker])
-    await watchReceipt(h.page, marker)
+    const phrase = `${marker} ready`
+    await watchMarkers(h.page, [phrase])
+    await watchReceipt(h.page, phrase)
     const sent = await send(h.page, h.arm, sessionId, directive({ op: 'ttft', tag: marker }))
-    const painted = await paintOf(h, marker, 30_000)
+    const painted = await paintOf(h, phrase, 30_000)
     const dump = await readProbe(h.page)
-    const receipt = dump.receipts[marker]
-    const glyph = dump.paints[marker] ?? painted
+    const receipt = dump.receipts[phrase]
+    const glyph = dump.paints[phrase] ?? painted
     if (glyph !== null && glyph !== undefined) {
       main.push(glyph - sent.startedAt)
     }
@@ -113,6 +114,10 @@ export async function runTtft(h: Harness): Promise<ScenarioResult> {
     }
     await waitForIdle(h.page, sessionId)
   }
+  const watched = await readProbe(h.page)
+  h.log(
+    `s2 samples renderer=${renderer.length} hits=${watched.subscribeHits} wrap=${watched.wrapNote} last=${watched.lastMethod}`
+  )
   const rendererSummary = percentiles(renderer)
   const mainSummary = percentiles(main)
   const metrics = {

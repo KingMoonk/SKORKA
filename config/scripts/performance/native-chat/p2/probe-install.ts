@@ -22,6 +22,10 @@ export async function installP2Probe(page: Page): Promise<void> {
       lastTop: null,
       wheelDir: 0,
       scrollTops: [],
+      subscribeHits: 0,
+      wrapNote: 'unset',
+      lastMethod: '',
+      noteIpc: () => undefined,
       arm: () => undefined
     }
     window.__p2 = probe
@@ -126,42 +130,114 @@ export async function installP2Probe(page: Page): Promise<void> {
       previous = performance.now()
       requestAnimationFrame(tick)
     }
-    const runtime = window.api.runtime
-    const subscribe = runtime.subscribe.bind(runtime)
-    runtime.subscribe = (args, callback) =>
-      subscribe(args, (response) => {
-        if (probe.watchReceipt.size > 0) {
-          const text = JSON.stringify(response)
-          for (const marker of probe.watchReceipt) {
-            if (probe.receipts.has(marker) || !text.includes(marker)) {
-              continue
-            }
-            probe.receipts.set(marker, performance.now())
-            const seen = (): boolean => (document.body.textContent ?? '').includes(marker)
-            const stamp = (): void => {
-              if (!probe.paints.has(marker)) {
-                probe.paints.set(marker, performance.now())
-              }
-            }
-            if (seen()) {
-              requestAnimationFrame(stamp)
-            } else {
-              const observer = new MutationObserver(() => {
-                if (!seen()) {
-                  return
-                }
-                observer.disconnect()
-                requestAnimationFrame(stamp)
-              })
-              observer.observe(document.body, {
-                subtree: true,
-                childList: true,
-                characterData: true
-              })
-            }
-          }
+    let tail = ''
+    const stampReceipt = (marker: string): void => {
+      if (probe.receipts.has(marker)) {
+        return
+      }
+      probe.receipts.set(marker, performance.now())
+      const seen = (): boolean => (document.body.textContent ?? '').includes(marker)
+      const stamp = (): void => {
+        if (!probe.paints.has(marker)) {
+          probe.paints.set(marker, performance.now())
         }
+      }
+      if (seen()) {
+        requestAnimationFrame(stamp)
+        return
+      }
+      const observer = new MutationObserver(() => {
+        if (!seen()) {
+          return
+        }
+        observer.disconnect()
+        requestAnimationFrame(stamp)
+      })
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+    }
+    const noteText = (text: string): void => {
+      tail = `${tail}${text}`.slice(-240)
+      for (const marker of probe.watchReceipt) {
+        if (text.includes(marker) || tail.includes(marker)) {
+          stampReceipt(marker)
+        }
+      }
+    }
+    const visit = (value: unknown, depth: number): void => {
+      if (depth > 16) {
+        return
+      }
+      if (typeof value === 'string') {
+        noteText(value.length > 8000 ? `${value.slice(0, 4000)}${value.slice(-4000)}` : value)
+        return
+      }
+      if (!value || typeof value !== 'object') {
+        return
+      }
+      if (Array.isArray(value)) {
+        const step = value.length > 24 ? Math.ceil(value.length / 24) : 1
+        for (let index = 0; index < value.length; index += step) {
+          visit(value[index], depth + 1)
+        }
+        return
+      }
+      for (const entry of Object.values(value)) {
+        visit(entry, depth + 1)
+      }
+    }
+    probe.noteIpc = noteText
+    const noteCall = (method: string, payload: unknown): void => {
+      probe.subscribeHits += 1
+      probe.lastMethod = method
+      if (probe.watchReceipt.size > 0 && method.includes('agentSession.subscribe')) {
+        visit(payload, 0)
+      }
+    }
+    const runtime = window.api.runtime
+    const originalSubscribe = runtime.subscribe.bind(runtime)
+    const wrappedSubscribe = (
+      args: { method: string },
+      callback: (response: unknown) => void
+    ): Promise<unknown> =>
+      originalSubscribe(args, (response) => {
+        noteCall(args.method, response)
         callback(response)
       })
+    const descriptor = Object.getOwnPropertyDescriptor(runtime, 'subscribe')
+    probe.wrapNote = descriptor
+      ? `writable=${String(descriptor.writable)} configurable=${String(descriptor.configurable)}`
+      : 'no-descriptor'
+    try {
+      Object.defineProperty(runtime, 'subscribe', {
+        configurable: true,
+        writable: true,
+        value: wrappedSubscribe
+      })
+      probe.wrapNote = `${probe.wrapNote} replaced=${String(runtime.subscribe === wrappedSubscribe)}`
+    } catch (error) {
+      probe.wrapNote = `${probe.wrapNote} define-failed=${error instanceof Error ? error.message : 'error'}`
+    }
+    const environments = window.api.runtimeEnvironments
+    const originalEnvironmentSubscribe = environments.subscribe.bind(environments)
+    const wrappedEnvironmentSubscribe = (
+      args: { method: string },
+      callbacks: { onResponse: (response: unknown) => void }
+    ): Promise<unknown> =>
+      originalEnvironmentSubscribe(args, {
+        ...callbacks,
+        onResponse: (response) => {
+          noteCall(args.method, response)
+          callbacks.onResponse(response)
+        }
+      })
+    try {
+      Object.defineProperty(environments, 'subscribe', {
+        configurable: true,
+        writable: true,
+        value: wrappedEnvironmentSubscribe
+      })
+    } catch {
+      probe.wrapNote = `${probe.wrapNote} env-define-failed`
+    }
   })
 }

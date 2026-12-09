@@ -3,6 +3,99 @@ import { watchMarkers } from '../native-chat-4a-probes'
 import { directive, frameStats, readProbe, setRecording, wheelSteps } from './probe'
 import { below, equal, sleep, type Harness, type ScenarioResult } from './types'
 import { freshChat, paintOf, TOOLS_PER_TURN, TURNS } from './scenarios'
+import type { Page } from '@stablyai/playwright-test'
+
+async function scrollTranscriptEnd(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const scroller = document.querySelector('[data-native-chat-scroll]')
+    if (scroller instanceof HTMLElement) {
+      scroller.scrollTop = scroller.scrollHeight
+    }
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let current = walker.nextNode()
+    while (current) {
+      if ((current.textContent ?? '').includes('P2-END-h-249')) {
+        current.parentElement?.scrollIntoView({ block: 'center' })
+        return
+      }
+      current = walker.nextNode()
+    }
+  })
+}
+
+async function openNearbyToolRuns(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+    let endTop = Number.POSITIVE_INFINITY
+    let current = walker.nextNode()
+    while (current) {
+      if ((current.textContent ?? '').includes('P2-END-h-249')) {
+        endTop = current.parentElement?.getBoundingClientRect().top ?? endTop
+        break
+      }
+      current = walker.nextNode()
+    }
+    for (const button of document.querySelectorAll('button[data-native-chat-tool-run-state]')) {
+      if (!(button instanceof HTMLElement)) {
+        continue
+      }
+      const top = button.getBoundingClientRect().top
+      if (top > endTop + 80 || top < endTop - 1400) {
+        continue
+      }
+      if (button.getAttribute('aria-expanded') !== 'true') {
+        button.click()
+      }
+    }
+  })
+}
+
+async function expandDiffCard(page: Page): Promise<number> {
+  const opened: unknown = await page.evaluate(() => {
+    const needle = 'p2-expanded-diff.ts'
+    for (const node of document.querySelectorAll('button, [title], [aria-label]')) {
+      if (!(node instanceof HTMLElement)) {
+        continue
+      }
+      const blob = `${node.getAttribute('title') ?? ''} ${node.getAttribute('aria-label') ?? ''} ${node.textContent ?? ''}`
+      if (!blob.includes(needle)) {
+        continue
+      }
+      const button = node.closest('button[aria-expanded]')
+      if (!(button instanceof HTMLElement)) {
+        continue
+      }
+      if (button.getAttribute('aria-expanded') !== 'true') {
+        button.click()
+      }
+      return button.getAttribute('aria-expanded') === 'true' ? 1 : 0
+    }
+    return 0
+  })
+  return opened === 1 ? 1 : 0
+}
+
+async function expandLargeDiff(page: Page): Promise<number> {
+  await scrollTranscriptEnd(page)
+  await sleep(300)
+  await openNearbyToolRuns(page)
+  await sleep(400)
+  const first = await expandDiffCard(page)
+  if (first === 1) {
+    return 1
+  }
+  await page.evaluate(() => {
+    for (const button of document.querySelectorAll(
+      'button[data-native-chat-tool-run-state][aria-expanded="false"]'
+    )) {
+      if (button instanceof HTMLElement) {
+        button.click()
+      }
+    }
+  })
+  await sleep(400)
+  return expandDiffCard(page)
+}
 
 async function countItems(h: Harness, sessionId: string): Promise<number> {
   let count = 0
@@ -64,19 +157,7 @@ export async function runLongThread(h: Harness): Promise<ScenarioResult> {
   await openChatTab(h.page, h.worktreeIds[0], created.sessionId)
   const painted = await paintOf(h, marker, 120_000)
   const loadMs = painted === null ? null : painted - started
-  const expanded = await h.page.evaluate(() => {
-    const buttons = [...document.querySelectorAll('button[aria-expanded]')]
-    const target = buttons.find((button) =>
-      (button.textContent ?? '').includes('p2-expanded-diff.ts')
-    )
-    if (!(target instanceof HTMLElement)) {
-      return false
-    }
-    if (target.getAttribute('aria-expanded') !== 'true') {
-      target.click()
-    }
-    return true
-  })
+  const expanded = await expandLargeDiff(h.page)
   await sleep(400)
   const before = await readProbe(h.page)
   await setRecording(h.page, 'frames', true)

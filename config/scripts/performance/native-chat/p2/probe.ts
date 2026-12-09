@@ -18,6 +18,10 @@ export type P2Probe = {
   lastTop: number | null
   wheelDir: number
   scrollTops: number[]
+  subscribeHits: number
+  wrapNote: string
+  lastMethod: string
+  noteIpc: (text: string) => void
   arm: () => void
 }
 
@@ -26,6 +30,7 @@ declare global {
   interface Window {
     __p2?: P2Probe
     __p2Git?: Promise<number>
+    __p2Watch?: (marker: string) => void
   }
 }
 
@@ -39,6 +44,9 @@ type ProbeDump = {
   receipts: Record<string, number>
   paints: Record<string, number>
   snaps: number
+  subscribeHits: number
+  wrapNote: string
+  lastMethod: string
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -96,6 +104,10 @@ export async function watchReceipt(page: Page, marker: string): Promise<void> {
     probe.watchReceipt.add(marker)
     probe.receipts.delete(marker)
     probe.paints.delete(marker)
+    const watch = window.__p2Watch
+    if (typeof watch === 'function') {
+      watch(marker)
+    }
   }, marker)
 }
 
@@ -123,7 +135,10 @@ export async function readProbe(page: Page): Promise<ProbeDump> {
       cls: probe.cls,
       receipts: Object.fromEntries(probe.receipts),
       paints: Object.fromEntries(probe.paints),
-      snaps: probe.snaps
+      snaps: probe.snaps,
+      subscribeHits: probe.subscribeHits,
+      wrapNote: probe.wrapNote,
+      lastMethod: probe.lastMethod
     }
   })
   if (!isRecord(dump)) {
@@ -152,7 +167,10 @@ export async function readProbe(page: Page): Promise<ProbeDump> {
     cls: typeof dump.cls === 'number' ? dump.cls : 0,
     receipts: receiptTimes,
     paints: paintTimes,
-    snaps: typeof dump.snaps === 'number' ? dump.snaps : 0
+    snaps: typeof dump.snaps === 'number' ? dump.snaps : 0,
+    subscribeHits: typeof dump.subscribeHits === 'number' ? dump.subscribeHits : 0,
+    wrapNote: typeof dump.wrapNote === 'string' ? dump.wrapNote : '',
+    lastMethod: typeof dump.lastMethod === 'string' ? dump.lastMethod : ''
   }
 }
 

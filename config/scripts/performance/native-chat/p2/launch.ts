@@ -27,6 +27,7 @@ import {
 } from '../native-chat-4a-arm'
 import type { ArmProvenance } from '../native-chat-4a-arm-provenance'
 import { installVisibilityProbe } from '../native-chat-4a-probes'
+import { ensureSixtyHertz, installIpcReceiptTap, stopBeginFramePump } from './frames'
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '../../../../..')
 const MUTATION_SOURCE =
@@ -48,6 +49,7 @@ export type Launched = {
   cdp: CDPSession
   userDataDir: string
   stubCommand: string
+  idleRafP50: number
 }
 
 function quoteCmd(value: string): string {
@@ -182,6 +184,7 @@ export async function launchHidden(
     await app.evaluate(({ BrowserWindow }) => {
       for (const window of BrowserWindow.getAllWindows()) {
         window.webContents.setBackgroundThrottling(false)
+        window.webContents.setFrameRate(60)
         if (!window.isDestroyed()) {
           window.setSize(1440, 900)
         }
@@ -195,6 +198,7 @@ export async function launchHidden(
       mobile: false
     })
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => undefined)
+    await installIpcReceiptTap(app, cdp)
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await page
       .waitForFunction(() => Boolean(window.__store), null, { timeout: 90_000 })
@@ -209,7 +213,10 @@ export async function launchHidden(
       { timeout: 600_000, polling: 16 }
     )
     await installVisibilityProbe(page)
-    return { arm, app, page, cdp, userDataDir, stubCommand }
+    const idleRafP50 = await ensureSixtyHertz(page, cdp, (line) => {
+      console.error(`[p2 ${new Date().toISOString()}] ${line}`)
+    })
+    return { arm, app, page, cdp, userDataDir, stubCommand, idleRafP50 }
   } catch (error) {
     await closeElectronAppForE2E(app, { cleanupDaemonsForUserDataDir: userDataDir })
     throw error
@@ -217,7 +224,13 @@ export async function launchHidden(
 }
 
 export async function stopHidden(launch: Launched): Promise<void> {
+  stopBeginFramePump()
+  await cdpStopScreencast(launch)
   await closeElectronAppForE2E(launch.app, { cleanupDaemonsForUserDataDir: launch.userDataDir })
+}
+
+async function cdpStopScreencast(launch: Launched): Promise<void> {
+  await launch.cdp.send('Page.stopScreencast').catch(() => undefined)
 }
 
 export async function attachRepo(
