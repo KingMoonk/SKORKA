@@ -1,0 +1,84 @@
+import { app, BrowserWindow, protocol } from 'electron'
+import { PEER_MEDIA_SCHEME } from '../../../shared/plugins/media/peer-media-url'
+import { getAgentSessionAttachmentStore } from '../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
+import type { PluginService } from '../../plugins/plugin-service'
+import { subscribeInboundPeerMessages } from '../../plugins/workers/host-api/plugin-host-peer-messaging-service'
+import {
+  createPeerMessagingSecurityContext,
+  getActivePeerMessagingSecurity,
+  setActivePeerMessagingSecurity
+} from '../../security/peer-messaging'
+
+export function initializeMainProcessPeerMessaging(pluginService: PluginService): void {
+  let peerMediaHandler: ((request: Request) => Promise<Response>) | null = null
+  protocol.handle(PEER_MEDIA_SCHEME, async (request) => {
+    if (!peerMediaHandler) {
+      const { createPeerMediaRequestHandler } =
+        await import('../../plugins/media/peer-media-protocol')
+      peerMediaHandler = createPeerMediaRequestHandler({
+        getStore: getAgentSessionAttachmentStore
+      })
+    }
+    return peerMediaHandler(request)
+  })
+
+  if (!getActivePeerMessagingSecurity()) {
+    setActivePeerMessagingSecurity(
+      createPeerMessagingSecurityContext({
+        userDataPath: app.getPath('userData'),
+        requestApproval: async (approvalRequest) => {
+          const { canConfirmInWindow, confirmPluginAction } =
+            await import('../../plugins/consent/plugin-action-confirmation')
+          const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
+          const target =
+            windows.find((w) => w.isFocused() && canConfirmInWindow(w)) ??
+            windows.find(canConfirmInWindow) ??
+            null
+          const result = await confirmPluginAction(target, {
+            message: approvalRequest.summary,
+            detail: [
+              `Peer: ${approvalRequest.peerDisplayName ? `${approvalRequest.peerDisplayName} (${approvalRequest.peerLogin})` : approvalRequest.peerLogin}`,
+              approvalRequest.peerDnsName ? `Node: ${approvalRequest.peerDnsName}` : null,
+              approvalRequest.detail ?? null
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            confirmLabel: 'Allow',
+            ...(approvalRequest.allowRemember
+              ? { checkboxLabel: `Always allow ${approvalRequest.peerLogin}` }
+              : {})
+          })
+          return {
+            approved: result.answer === 'allowed',
+            rememberPeer: result.remember
+          }
+        }
+      })
+    )
+  }
+
+  subscribeInboundPeerMessages((inbound) => {
+    pluginService.emitEvent('peer.messageReceived', {
+      messageId: inbound.messageId,
+      receivedAtIso: inbound.receivedAtIso,
+      sender: {
+        login: inbound.sender.login,
+        ...(inbound.sender.displayName ? { displayName: inbound.sender.displayName } : {}),
+        ...(inbound.sender.nodeId ? { nodeId: inbound.sender.nodeId } : {}),
+        ...(inbound.sender.dnsName ? { dnsName: inbound.sender.dnsName } : {}),
+        verifiedBy: inbound.sender.verifiedBy
+      },
+      text: inbound.text,
+      ...(inbound.subject ? { subject: inbound.subject } : {}),
+      ...(inbound.targetSessionId ? { targetSessionId: inbound.targetSessionId } : {}),
+      attachments: inbound.attachments.map((att) => ({
+        path: att.path,
+        mediaUrl: att.mediaUrl,
+        kind: att.kind,
+        mimeType: att.mimeType,
+        byteLength: att.byteLength
+      })),
+      delivery: inbound.sessionDelivery?.delivery ?? 'inbox'
+    })
+  })
+}

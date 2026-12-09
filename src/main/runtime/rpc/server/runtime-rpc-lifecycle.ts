@@ -42,6 +42,7 @@ import {
   loadHostDescriptor,
   publishHostDescriptor
 } from '../../hosts/platform-probe/host-descriptor'
+import { createRuntimePeerMessagingRouteHandler } from '../../tailscale/runtime-peer-messaging-route'
 
 export class RuntimeRpcLifecycle extends RuntimeRpcWebSocketDispatch {
   async start(): Promise<void> {
@@ -207,6 +208,7 @@ export class RuntimeRpcLifecycle extends RuntimeRpcWebSocketDispatch {
       host: options.host,
       port: options.port,
       staticRoot: this.webClientRoot,
+      httpRouteHandler: createRuntimePeerMessagingRouteHandler(this.userDataPath),
       ...this.webSocketSourceGuardOption(),
       ...(options.fallbackPort !== undefined ? { fallbackPort: options.fallbackPort } : {}),
       ...(options.preferPinnedPort ? { preferPinnedPort: true } : {}),

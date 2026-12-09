@@ -13,6 +13,7 @@ import type {
 } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type { StorageDeclaresAll, UndeclaredStorageKeys } from './journal-storage-strict'
 import { storedRefusalReference } from './journal-storage-refusal-schema'
+import { storedExternalPerson } from './journal-storage-external-person'
 import {
   storedAutomationSaved,
   storedBotStatusNotes,
@@ -124,7 +125,8 @@ const messageSource = lazyZodSchema(() =>
   z.object({
     kind: salvaged,
     senders: z.array(sender.nullable()).nullable().optional(),
-    orchestration: orchestration.nullable().optional()
+    orchestration: orchestration.nullable().optional(),
+    externalPerson: storedExternalPerson.nullable().optional()
   })
 )
 

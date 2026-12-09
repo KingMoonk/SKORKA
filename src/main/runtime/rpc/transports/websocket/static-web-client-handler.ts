@@ -21,6 +21,34 @@ const STATIC_WEB_CONTENT_TYPES = new Map([
   ['.woff2', 'font/woff2']
 ])
 
+export type HttpRouteHandler = (
+  request: IncomingMessage,
+  response: ServerResponse
+) => Promise<boolean> | boolean
+
+/** Runs an optional route hook (e.g. /peer-messaging/*) before falling back to static/404. */
+export function composeHttpRouteListener(
+  routeHandler: HttpRouteHandler | undefined,
+  fallback: RequestListener
+): RequestListener {
+  if (!routeHandler) {
+    return fallback
+  }
+  return (request, response) => {
+    void Promise.resolve(routeHandler(request, response))
+      .then((handled) => {
+        if (!handled && !response.writableEnded) {
+          fallback(request, response)
+        }
+      })
+      .catch(() => {
+        if (!response.writableEnded) {
+          writeHttpStatus(response, 500)
+        }
+      })
+  }
+}
+
 /** A server without a web client still answers plain HTTP, so callers fail fast instead of hanging. */
 export const answerWithoutWebClient: RequestListener = (_request, response) => {
   writeHttpStatus(response, 404)

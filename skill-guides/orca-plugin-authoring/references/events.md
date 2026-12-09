@@ -16,6 +16,8 @@ List each in `contributes.events` (`{ "on": "<event>" }`), with `main`, the `tru
   `{ context: { workspaceId?: string; branch: string; displayName: string; terminals: { id: string; title?: string }[] } | null }`
 - `editor.typography.changed` (no capability; since 1.4.257): What Orca's file editor uses changed (a setting or the editor zoom); the payload is what `editor.readTypography` now answers. Needs no capability.
   `{ fontFamily: string; cssFontFamily: string; fontSize: number; fontWeight: string; lineHeight: number; fontLigatures: boolean; wordWrap: "on" | "off"; minimap: boolean }`
+- `peer.messageReceived` (capability `tailnet:read`; since 1.4.275): An authenticated peer message arrived over the isolated tailnet `/peer-messaging` route (routed to a session or the peer inbox).
+  `{ messageId: string; receivedAtIso: string; sender: { login: string; displayName?: string; nodeId?: string; dnsName?: string; verifiedBy: string }; text: string; subject?: string; targetSessionId?: string; attachments: { path: string; mediaUrl: string; kind: "image" | "video" | "audio" | "pdf" | "file"; mimeType: string; byteLength: number }[]; delivery: "inbox" | "steered" | "queued" | "refused" }`
 
 ## Frame events (`orca.on(event, handler)` in HTML panels and custom editors)
 

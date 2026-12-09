@@ -11,6 +11,7 @@ import {
 import { pluginEditorTypographySchema } from '../workers/plugin-host-api-editor-typography'
 import { pluginWorkspaceIdSchema } from '../workers/plugin-host-api-workspace-methods'
 import { pluginAgentSessionIdSchema } from '../workers/plugin-host-api-panel-methods'
+import { stagedPeerMediaResultSchema } from '../workers/plugin-host-api-1-11'
 
 /**
  * Payload contracts for the v0 plugin event set (workspace lifecycle + agent
@@ -96,12 +97,32 @@ export const workspaceChangedPayloadSchema = lazyZodSchema(() =>
   })
 )
 
+export const peerMessageReceivedPayloadSchema = lazyZodSchema(() =>
+  z.object({
+    messageId: z.string().min(1).max(128),
+    receivedAtIso: z.string().min(1).max(64),
+    sender: z.object({
+      login: z.string().min(1).max(256),
+      displayName: z.string().min(1).max(256).optional(),
+      nodeId: z.string().min(1).max(256).optional(),
+      dnsName: z.string().min(1).max(256).optional(),
+      verifiedBy: z.string().min(1).max(128)
+    }),
+    text: z.string().max(65_536),
+    subject: z.string().max(256).optional(),
+    targetSessionId: z.string().max(256).optional(),
+    attachments: z.array(stagedPeerMediaResultSchema).max(30),
+    delivery: z.enum(['inbox', 'steered', 'queued', 'refused'])
+  })
+)
+
 export const PLUGIN_EVENT_PAYLOAD_SCHEMAS = {
   'workspace.created': workspaceCreatedPayloadSchema,
   'workspace.removed': workspaceRemovedPayloadSchema,
   'agent.status.changed': agentStatusChangedPayloadSchema,
   'workspace.changed': workspaceChangedPayloadSchema,
-  'editor.typography.changed': pluginEditorTypographySchema
+  'editor.typography.changed': pluginEditorTypographySchema,
+  'peer.messageReceived': peerMessageReceivedPayloadSchema
 } satisfies Record<PluginEventName, z.ZodType>
 
 /** One line per event for the generated reference and author typings. */
@@ -115,7 +136,9 @@ export const PLUGIN_EVENT_SUMMARIES: Record<PluginEventName, string> = {
   'workspace.changed':
     'The focused workspace changed, or its terminals were opened, closed or renamed; `context` is what `workspace.readContext` now answers, its `workspaceId` included. Each new subscriber first gets the current context.',
   'editor.typography.changed':
-    "What Orca's file editor uses changed (a setting or the editor zoom); the payload is what `editor.readTypography` now answers. Needs no capability."
+    "What Orca's file editor uses changed (a setting or the editor zoom); the payload is what `editor.readTypography` now answers. Needs no capability.",
+  'peer.messageReceived':
+    'An authenticated peer message arrived over the isolated tailnet `/peer-messaging` route (routed to a session or the peer inbox).'
 }
 
 export type PluginEventPayload<E extends PluginEventName> = z.infer<

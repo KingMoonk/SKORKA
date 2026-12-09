@@ -8,6 +8,7 @@ import {
 } from '../manifest/plugin-schema-field-docs'
 import type { PluginCapabilityKind } from '../capabilities/plugin-capabilities'
 import { PLUGIN_EDITOR_TYPOGRAPHY_SINCE } from '../workers/plugin-host-api-editor-typography'
+import { PLUGIN_HOST_API_1_11_SINCE } from '../workers/plugin-host-api-1-11'
 
 /** Domain events a plugin can subscribe to in v0. Closed set: server-side
  *  filtering means plugins only ever receive what they subscribed to. */
@@ -16,7 +17,8 @@ export const PLUGIN_EVENT_NAMES = [
   'workspace.removed',
   'agent.status.changed',
   'workspace.changed',
-  'editor.typography.changed'
+  'editor.typography.changed',
+  'peer.messageReceived'
 ] as const
 export const PLUGIN_EVENT_SUBSCRIPTION_LIMIT = PLUGIN_EVENT_NAMES.length
 
@@ -28,7 +30,8 @@ export const PLUGIN_EVENT_SINCE: Record<PluginEventName, string> = {
   'workspace.removed': PLUGIN_MANIFEST_V2_SINCE,
   'agent.status.changed': PLUGIN_SCHEMA_SINCE_V1,
   'workspace.changed': PLUGIN_PANEL_BRIDGE_SINCE,
-  'editor.typography.changed': PLUGIN_EDITOR_TYPOGRAPHY_SINCE
+  'editor.typography.changed': PLUGIN_EDITOR_TYPOGRAPHY_SINCE,
+  'peer.messageReceived': PLUGIN_HOST_API_1_11_SINCE
 }
 
 /** Format 1 event names, rewritten on parse and still dispatched to handlers registered under them. */
@@ -44,7 +47,8 @@ export const PLUGIN_EVENT_CAPABILITY: Record<PluginEventName, PluginCapabilityKi
   'workspace.removed': 'workspace:read',
   'agent.status.changed': 'agent:read',
   'workspace.changed': 'workspace:read',
-  'editor.typography.changed': null
+  'editor.typography.changed': null,
+  'peer.messageReceived': 'tailnet:read'
 }
 
 /** Whether a plugin with these grants (null: not approved) may hear `event`. */

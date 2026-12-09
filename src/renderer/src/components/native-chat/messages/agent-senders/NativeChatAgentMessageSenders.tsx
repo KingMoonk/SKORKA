@@ -17,7 +17,10 @@ import {
   NATIVE_CHAT_INLINE_NAME,
   NATIVE_CHAT_READABLE_SHARE
 } from '../events/native-chat-inline-chip'
-import { agentMessageSendersShown } from '../../../../../../shared/agent-session/journal/agent-session-message-source'
+import {
+  agentMessageSendersShown,
+  formatExternalPersonLabel
+} from '../../../../../../shared/agent-session/journal/agent-session-message-source'
 import type {
   AgentMessageSender,
   AgentMessageSource
@@ -76,6 +79,25 @@ export function NativeChatAgentMessageSenders({
   }
   if (!from) {
     return null
+  }
+  if (from.externalPerson) {
+    const person = from.externalPerson
+    const label = formatExternalPersonLabel(person)
+    const hostLabel = person.dnsName ?? person.nodeId
+    const name =
+      person.displayName && person.displayName !== person.login
+        ? `${person.displayName} (${person.login})`
+        : person.login
+    return (
+      <div
+        className={`flex min-w-0 max-w-full ${compact ? 'flex-nowrap' : 'flex-wrap'} items-center gap-1 ${queued ? 'text-xs text-chat-foreground-faint' : 'text-sm text-foreground'}`}
+        title={`${label} (${person.verifiedBy})`}
+      >
+        <span>{queued ? t('components.native-chat.queuedMessages.fromSender', 'From') : null}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{name}</span>
+        {hostLabel ? <WorktreeHostContextBadge label={hostLabel} className="shrink-0" /> : null}
+      </div>
+    )
   }
   const { shown, more } = agentMessageSendersShown(from)
   return (

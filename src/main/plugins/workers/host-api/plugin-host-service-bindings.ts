@@ -19,6 +19,10 @@ import {
 } from './plugin-workspace-projection'
 import type { PluginAppearanceService } from '../../appearance/plugin-appearance-service'
 import type { PluginEditorTypographySource } from '../../appearance/plugin-editor-typography'
+import {
+  createDefaultPluginPeerMessagingServices,
+  type PluginPeerMessagingServices
+} from './plugin-host-peer-messaging-service'
 
 export type PluginRuntimeDelegate = {
   resolveActiveWorktreeContext(): Promise<{
@@ -65,6 +69,7 @@ export function bindPluginHostServices(input: {
   /** Ids of the calling plugin's `contributes.statusBarItems`, and its install's revision. */
   declaredStatusBarItemIds?: readonly string[]
   statusBarRevision?: string
+  peerMessaging?: PluginPeerMessagingServices | null
 }): PluginHostServices {
   const declared = new Map((input.declaredSettings ?? []).map((setting) => [setting.key, setting]))
   const { delegate, pluginsDataDir } = input
@@ -73,6 +78,7 @@ export function bindPluginHostServices(input: {
     editorTypography: input.editorTypography ?? null,
     desktop: input.desktop ?? null,
     confirm: input.desktop?.confirm ?? null,
+    peerMessaging: input.peerMessaging ?? createDefaultPluginPeerMessagingServices(),
     panels: input.panels ?? null,
     statusBar: input.statusBar
       ? statusBarServices(input.statusBar, input.declaredStatusBarItemIds, input.statusBarRevision)

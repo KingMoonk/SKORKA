@@ -349,7 +349,7 @@
               "notifications:show"
             ]
           ],
-          "maxItems": 15,
+          "maxItems": 21,
           "type": "array",
           "items": {
             "type": "string",
@@ -368,7 +368,13 @@
               "workspace:create",
               "automation:read",
               "automation:write",
-              "history:read"
+              "history:read",
+              "sessions:list",
+              "sessions:deliver",
+              "tailnet:read",
+              "peer:send",
+              "ui:approve",
+              "media:own"
             ]
           }
         },

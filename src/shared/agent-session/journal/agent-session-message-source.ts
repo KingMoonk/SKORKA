@@ -71,13 +71,34 @@ export type OrchestrationTaskMessage = Readonly<{
 /** What Orca delivers for other agents, one shape per message kind. */
 export type OrchestrationAgentMessage = OrchestrationMailNotice | OrchestrationTaskMessage
 
+/** Verified identity of an external tailnet person who sent or steered a message. */
+export type AgentMessageExternalPerson = Readonly<{
+  login: string
+  displayName?: string
+  nodeId?: string
+  dnsName?: string
+  verifiedBy: string
+}>
+
 export type AgentMessageSource = Readonly<{
   kind: 'agent'
   /** Every distinct sender of the messages it carries, in mail order. */
   senders: readonly AgentMessageSender[]
   /** Null when this build cannot read the kind a newer one wrote; the senders still stand. */
   orchestration: OrchestrationAgentMessage | null
+  /** Present when an external tailnet person (not the local owner) originated this message. */
+  externalPerson?: AgentMessageExternalPerson
 }>
+
+/** Human-readable provenance label for an external person message (never the local owner). */
+export function formatExternalPersonLabel(person: AgentMessageExternalPerson): string {
+  const identity =
+    person.displayName && person.displayName !== person.login
+      ? `${person.displayName} (${person.login})`
+      : person.login
+  const host = person.dnsName ?? person.nodeId
+  return host ? `${identity} on ${host}` : identity
+}
 
 /** The mail a message notices, if it is orchestration mail; a person's message, a Task, or a kind this
  *  build cannot read is not. */
@@ -160,6 +181,16 @@ const senderSchema = lazyZodSchema(() =>
   })
 )
 
+const externalPersonSchema = lazyZodSchema(() =>
+  z.object({
+    login: z.string().min(1).max(256),
+    displayName: salvagedOptional('displayName', z.string().min(1).max(256)),
+    nodeId: salvagedOptional('nodeId', z.string().min(1).max(256)),
+    dnsName: salvagedOptional('dnsName', z.string().min(1).max(256)),
+    verifiedBy: z.string().min(1).max(128)
+  })
+)
+
 // Parse separately so malformed senders or newer orchestration kinds never turn an agent message into a human message.
 const sourceSchema = lazyZodSchema(() =>
   z.object({
@@ -168,7 +199,8 @@ const sourceSchema = lazyZodSchema(() =>
     orchestration: salvagedOptional(
       'orchestration',
       z.discriminatedUnion('message', [mailNoticeSchema, taskSchema])
-    ).transform((orchestration) => orchestration ?? null)
+    ).transform((orchestration) => orchestration ?? null),
+    externalPerson: salvagedOptional('externalPerson', externalPersonSchema)
   })
 )
 

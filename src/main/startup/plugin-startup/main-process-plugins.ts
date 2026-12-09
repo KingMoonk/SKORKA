@@ -46,6 +46,7 @@ import {
   findTeamPluginBlock,
   getRequiredTeamPlugins
 } from '../../plugins/installation/plugin-team-install-policy'
+import { initializeMainProcessPeerMessaging } from './main-process-peer-messaging'
 
 const PLUGIN_AUTO_UPDATE_STARTUP_DELAY_MS = 60_000
 // Why: the official catalog fetch must not compete with first paint; opening the marketplace seeds sooner.
@@ -182,6 +183,7 @@ export async function initializeMainProcessPlugins(core: DesktopCore, store: Sto
     }
     return pluginImageHandler(request)
   })
+  initializeMainProcessPeerMessaging(pluginService)
   const requestBundledPluginBootstrap = createLazyBundledPluginBootstrapRequester(
     core,
     store,

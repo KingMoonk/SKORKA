@@ -40,6 +40,11 @@ function eventTitle(event: PluginEventName, t: Translate = translate): string {
         'auto.components.settings.PluginContributionActionEvents.editorTypographyChanged',
         'When the editor font or zoom changes'
       )
+    case 'peer.messageReceived':
+      return t(
+        'auto.components.settings.PluginContributionActionEvents.peerMessageReceived',
+        'When a verified peer message arrives over Tailscale'
+      )
   }
 }
 

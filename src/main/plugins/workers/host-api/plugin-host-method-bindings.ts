@@ -31,6 +31,8 @@ import { PLUGIN_WORKSPACE_CREATE_HANDLERS } from './plugin-host-workspace-create
 import { PLUGIN_AUTOMATION_HANDLERS } from './plugin-host-automation-bindings'
 import { PLUGIN_AGENT_HISTORY_HANDLERS } from './plugin-host-agent-history-bindings'
 import { PLUGIN_PROJECT_VISIBILITY_HANDLERS } from './plugin-host-project-visibility-binding'
+import { PLUGIN_PEER_MESSAGING_HANDLERS } from './plugin-host-peer-messaging-bindings'
+import type { PluginPeerMessagingServices } from './plugin-host-peer-messaging-service'
 import {
   pluginHostRpc as rpc,
   pluginWorkspaceSelector as workspaceSelector,
@@ -123,6 +125,8 @@ export type PluginHostServices = {
   /** Asks the person before the plugin acts; absent where nobody can be asked (headless serve).
    *  Re-checks the plugin's approval once the person answers. */
   confirm?: PluginDesktopFrameServices['confirm'] | null
+  /** Host API 1.11 tailnet peer messaging, external session delivery, approvals, and media staging. */
+  peerMessaging?: PluginPeerMessagingServices | null
   settings: {
     getAll(pluginId: string): Record<string, PluginJsonValue>
     set(
@@ -278,7 +282,8 @@ const HANDLERS: Record<PluginHostMethodName, BoundPluginHostMethod> = {
   ...PLUGIN_TERMINAL_ACTION_HANDLERS,
   ...PLUGIN_WORKSPACE_CREATE_HANDLERS,
   ...PLUGIN_AUTOMATION_HANDLERS,
-  ...PLUGIN_AGENT_HISTORY_HANDLERS
+  ...PLUGIN_AGENT_HISTORY_HANDLERS,
+  ...PLUGIN_PEER_MESSAGING_HANDLERS
 }
 
 function requireDesktop(services: PluginHostServices): PluginDesktopFrameServices {

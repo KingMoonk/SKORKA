@@ -58,3 +58,13 @@ export {
   type PeerAttachmentRpcCaller,
   type TailscalePeerAttachmentClientOptions
 } from './tailscale-peer-attachment-client'
+
+export {
+  createPeerMessagingHttpHandler,
+  createPeerMessagingHttpServer,
+  PEER_MESSAGING_ROUTE_PREFIX,
+  type AdmittedPeerSender,
+  type InboundPeerMessageEvent,
+  type PeerMessagingHttpOptions,
+  type PeerMessagingHttpRouteHandler
+} from './peer-messaging-http'
