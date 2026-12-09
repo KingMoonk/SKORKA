@@ -823,7 +823,7 @@ it('relays a pending notice as plain mail and keeps the question open on its hom
     expect(payload.threadId).toBeNull()
     expect(payload).not.toHaveProperty('replyTo')
     expect(payload).not.toHaveProperty('notice')
-    const stored = storePeerReply(runtime(), home, conversation, relay.message_id, payload)
+    const stored = await storePeerReply(runtime(), home, conversation, relay.message_id, payload)
     expect(stored?.thread_id).toBeNull()
     expect(stored?.body).toContain(`Helper's chat didn't hand your question ${id}`)
     expect(

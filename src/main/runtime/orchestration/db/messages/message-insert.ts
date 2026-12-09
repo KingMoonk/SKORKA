@@ -105,7 +105,7 @@ export function insertMessage(this: OrchestrationDb, msg: MessageInsert): Messag
       handled
     )
     if (msg.sendDelivery === 'queue') {
-      recordQueuedSendDelivery(this.db, id)
+      recordQueuedSendDelivery(this, id)
     }
     // A handoff to another chat is remembered with the mail, so the sender's island can show its work.
     delegated = recordWorkerDockDelegation(this, { ...msg, type }, id)
@@ -150,7 +150,7 @@ export function messageHoldsUntilTurn(
   this: OrchestrationDb,
   messageIds: readonly string[]
 ): boolean {
-  return messagesHoldUntilTurn(this.db, messageIds)
+  return messagesHoldUntilTurn(this, messageIds)
 }
 
 export function commitWorkerDoneMessageMutation<T>(this: OrchestrationDb, mutation: () => T): T {

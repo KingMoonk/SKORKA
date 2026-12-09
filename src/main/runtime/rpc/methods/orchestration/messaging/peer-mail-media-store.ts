@@ -46,11 +46,11 @@ export class MailAttachmentRejected extends OrchestrationError {
 
 export { readStoreAttachment }
 
-export function admitCommittedMailAttachments(
+export async function admitCommittedMailAttachments(
   rootDir: string,
   paths: readonly string[],
   settled: 'sent' | 'delivered'
-): { images: string[]; refs: PeerMailMediaRef[] } {
+): Promise<{ images: string[]; refs: PeerMailMediaRef[] }> {
   if (paths.length > PEER_MAIL_ATTACHMENT_MAX) {
     throw rejected(`A message takes up to ${PEER_MAIL_ATTACHMENT_MAX} files.`, settled)
   }
@@ -58,7 +58,7 @@ export function admitCommittedMailAttachments(
   let imageBytes = 0
   let others = 0
   for (const path of paths) {
-    const read = readStoreAttachment(rootDir, path)
+    const read = await readStoreAttachment(rootDir, path)
     if (read.kind === 'too-large') {
       throw rejected(`${read.name} is over ${AGENT_SESSION_ATTACHMENT_MAX_BYTES / MB} MB.`, settled)
     }
@@ -218,16 +218,16 @@ async function copyMailFiles(
   }
 }
 
-export function mailDeliveryFromAttachments(
+export async function mailDeliveryFromAttachments(
   rootDir: string,
   attachments: readonly string[] | undefined,
   args: { body?: string; to: string; settled: 'sent' | 'delivered'; payload?: string }
-): {
+): Promise<{
   body: string | undefined
   payload: string | undefined
   images: string[]
   sessionId: string | null
-} {
+}> {
   if (!attachments?.length) {
     return {
       body: args.body,
@@ -237,7 +237,7 @@ export function mailDeliveryFromAttachments(
     }
   }
   const target: AgentMailFileTarget = agentMailFileTarget(args.to) ?? 'terminal'
-  const admitted = admitCommittedMailAttachments(rootDir, attachments, args.settled)
+  const admitted = await admitCommittedMailAttachments(rootDir, attachments, args.settled)
   const body = composeAgentMailFileBody(
     args.body,
     admitted.refs,

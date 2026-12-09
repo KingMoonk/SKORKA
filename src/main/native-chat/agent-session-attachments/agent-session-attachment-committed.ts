@@ -1,6 +1,6 @@
 // A path is a chat attachment only when it is a committed file inside the store. A symlink that
 // resolves outside the store, a missing file, and any path the store parser rejects are not.
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstat, realpath } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { AGENT_SESSION_ATTACHMENT_MAX_BYTES } from '../../../shared/agent-session/agent-session-attachments'
 import { parseAgentSessionAttachmentStorePath } from './agent-session-attachment-references'
@@ -11,26 +11,29 @@ export type StoreAttachmentRead =
   | { kind: 'missing'; name: string }
   | { kind: 'too-large'; name: string }
 
-export function readStoreAttachment(rootDir: string, filePath: string): StoreAttachmentRead {
+export async function readStoreAttachment(
+  rootDir: string,
+  filePath: string
+): Promise<StoreAttachmentRead> {
   const stored = parseAgentSessionAttachmentStorePath(rootDir, filePath)
   if (!stored || !isAbsolute(filePath)) {
     return { kind: 'outside' }
   }
   let root: string
   try {
-    root = realpathSync(rootDir)
+    root = await realpath(rootDir)
   } catch {
     return { kind: 'missing', name: stored.name }
   }
-  let info: ReturnType<typeof lstatSync> | null = null
+  let info: Awaited<ReturnType<typeof lstat>> | null = null
   try {
-    info = lstatSync(filePath)
+    info = await lstat(filePath)
   } catch {
     info = null
   }
   let real: string | null = null
   try {
-    real = info?.isFile() ? realpathSync(filePath) : null
+    real = info?.isFile() ? await realpath(filePath) : null
   } catch {
     real = null
   }

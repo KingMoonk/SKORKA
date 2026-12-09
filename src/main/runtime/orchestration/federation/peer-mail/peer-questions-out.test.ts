@@ -108,7 +108,7 @@ describe('questions asked of an agent on a paired computer', () => {
     expect(open()).toEqual(['msg_q'])
   })
 
-  it("settles the oldest open question of its thread for an older Orca's reply, once per reply", () => {
+  it("settles the oldest open question of its thread for an older Orca's reply, once per reply", async () => {
     asked('msg_q1', 'fp-1', 'thread_1')
     asked('msg_q2', 'fp-1', 'thread_1')
     asked('msg_q3', 'fp-1', 'thread_1')
@@ -120,21 +120,21 @@ describe('questions asked of an agent on a paired computer', () => {
       threadId: 'thread_1'
     }
     const conversation = db.getPeerMailConversation(conversationId())!
-    storePeerReply(runtime, db, conversation, 'msg_r1', reply)
+    await storePeerReply(runtime, db, conversation, 'msg_r1', reply)
     // Pulled again after a crash before its acknowledgment.
-    storePeerReply(runtime, db, conversation, 'msg_r1', reply)
+    await storePeerReply(runtime, db, conversation, 'msg_r1', reply)
     expect(open()).toEqual(['msg_q2', 'msg_q3'])
 
-    storePeerReply(runtime, db, conversation, 'msg_r2', reply)
+    await storePeerReply(runtime, db, conversation, 'msg_r2', reply)
     expect(open()).toEqual(['msg_q3'])
   })
 
-  it("never says a question won't be answered after an older Orca's reply in its thread", () => {
+  it("never says a question won't be answered after an older Orca's reply in its thread", async () => {
     asked('msg_q1', 'fp-1', 'thread_1')
     asked('msg_q2', 'fp-1', 'thread_1')
     asked('msg_other', 'fp-1', 'thread_2')
     const conversation = db.getPeerMailConversation(conversationId())!
-    storePeerReply(runtime, db, conversation, 'msg_r1', {
+    await storePeerReply(runtime, db, conversation, 'msg_r1', {
       senderLabel: 'term_b on Build Box',
       fromAddress: 'term_b',
       subject: 'Re: Question',

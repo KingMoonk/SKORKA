@@ -18,13 +18,13 @@ import {
 
 /** Stores a reply on a conversation this Orca opened, once; a replay finds the stored row. Pulled
  *  from a paired server, or returned by a paired computer whose agents this Orca's agents asked. */
-export function storePeerReply(
+export async function storePeerReply(
   runtime: OrcaRuntimeService,
   db: OrchestrationDb,
   conversation: PeerMailConversationRow,
   messageId: string,
   payload: z.infer<typeof PeerMailRelayPayload>
-): MessageRow | undefined {
+): Promise<MessageRow | undefined> {
   const handle = peerMailLocalRecipient(runtime, conversation)
   // Peer-mail replies come home to this Orca's own sender handle, never a terminal agent's id.
   const recipient = resolveBareOrchestrationRecipient({
@@ -34,7 +34,7 @@ export function storePeerReply(
     keepLegacyAttachedRouting: true
   })
   const presented = presentImportedPeerItem({ kind: 'peer_mail', ...payload })
-  const admitted = admitReplyAttachments(payload.attachments, {
+  const admitted = await admitReplyAttachments(payload.attachments, {
     body: presented.body,
     to: recipient.ok ? recipient.to : handle,
     payload: presented.payload
@@ -80,11 +80,11 @@ export async function storePulledPeerReply(
     return undefined
   }
   const data = await localizePeerMailAttachments(runtime, environmentId, payload.data)
-  const stored = storePeerReply(runtime, db, conversation, item.messageId, data)
+  const stored = await storePeerReply(runtime, db, conversation, item.messageId, data)
   if (stored && data.attachments?.length) {
     const root = getAgentSessionAttachmentStore()?.rootDir
     if (root) {
-      const delivered = mailDeliveryFromAttachments(root, data.attachments, {
+      const delivered = await mailDeliveryFromAttachments(root, data.attachments, {
         body: data.body,
         to: stored.to_handle,
         settled: 'delivered'
@@ -95,10 +95,10 @@ export async function storePulledPeerReply(
   return stored
 }
 
-function admitReplyAttachments(
+async function admitReplyAttachments(
   attachments: readonly string[] | undefined,
   mail: { body: string; to: string; payload?: string }
-): { body: string; payload?: string } {
+): Promise<{ body: string; payload?: string }> {
   if (!attachments?.length) {
     return { body: mail.body, payload: mail.payload }
   }
@@ -108,7 +108,7 @@ function admitReplyAttachments(
     return { body: mail.body, payload: mail.payload }
   }
   try {
-    const delivered = mailDeliveryFromAttachments(root, attachments, {
+    const delivered = await mailDeliveryFromAttachments(root, attachments, {
       ...mail,
       settled: 'delivered'
     })

@@ -97,7 +97,7 @@ export async function storePeerMailForAgent<R>(
       )
     }
     // Untrusted attachment strings are admitted only when each one is a committed store file.
-    const delivered = mailDeliveryFromAttachments(root, params.attachments, {
+    const delivered = await mailDeliveryFromAttachments(root, params.attachments, {
       body,
       to: recipient.to,
       settled: 'delivered'

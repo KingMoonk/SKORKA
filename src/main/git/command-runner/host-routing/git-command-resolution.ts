@@ -99,29 +99,20 @@ export async function resolveGitCommandAsync(
       wslMode: null
     }
   }
-  const distro = directWslGitReadDistro(args, options, forceLoginShell)
-  if (distro) {
-    const environment = peekWslGitReadEnvironment(distro)
-    if (environment) {
-      return resolveCommand('git', wslGitArgs(args, options), options.cwd, distro, {
-        wslGitReadEnvironment: environment,
-        env: options.env,
-        terminationBarrier: Boolean(options.terminationBarrier)
-      })
-    }
-    void getWslGitReadEnvironment(distro)
+  // Direct-read and every non-host route already run inside resolveGitCommand. Only a Windows
+  // host git.exe stays here, so its lookup can use the async PATH resolver.
+  if (directWslGitReadDistro(args, options, forceLoginShell) || !resolvesHostWindowsGit(options)) {
+    return resolveGitCommand(args, options, forceLoginShell, captureLoginShellOutput)
   }
-  if (resolvesHostWindowsGit(options)) {
-    return {
-      binary: await resolveWindowsPathExecutableAsync('git', options.env),
-      command: 'git',
-      args: wslGitArgs(args, options),
-      cwd: options.cwd,
-      wsl: null,
-      wslMode: null
-    }
+  // Same shape resolveCommand returns for host git: the logical command name, then spawn args.
+  return {
+    binary: await resolveWindowsPathExecutableAsync('git', options.env),
+    command: 'git',
+    args: wslGitArgs(args, options),
+    cwd: options.cwd,
+    wsl: null,
+    wslMode: null
   }
-  return resolveGitCommandWithoutProbe(args, options, captureLoginShellOutput)
 }
 
 /** A host git.exe spawn ENOENT is a stale PATH hit; WSL failures and aborts are not. */

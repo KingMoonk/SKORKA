@@ -61,17 +61,17 @@ describe('peer mail media admission', () => {
       'pdf',
       'file'
     ])
-    expect(readStoreAttachment(root, shot).kind).toBe('ok')
-    expect(readStoreAttachment(root, join(root, '..', 'shot.png')).kind).toBe('outside')
-    expect(readStoreAttachment(root, join(dirname(shot), '..', '..', 'shot.png')).kind).toBe(
-      'outside'
-    )
+    expect((await readStoreAttachment(root, shot)).kind).toBe('ok')
+    expect((await readStoreAttachment(root, join(root, '..', 'shot.png'))).kind).toBe('outside')
+    expect(
+      (await readStoreAttachment(root, join(dirname(shot), '..', '..', 'shot.png'))).kind
+    ).toBe('outside')
     const outside = join(stateDirectory, 'secret.png')
     await writeFile(outside, PNG)
-    expect(readStoreAttachment(root, outside).kind).toBe('outside')
+    expect((await readStoreAttachment(root, outside)).kind).toBe('outside')
     const folder = join(dirname(shot), 'nested.png')
     await mkdir(folder)
-    expect(readStoreAttachment(root, folder).kind).toBe('missing')
+    expect((await readStoreAttachment(root, folder)).kind).toBe('missing')
 
     const sessionBody = composeAgentMailFileBody(
       'see this',
@@ -100,9 +100,17 @@ describe('peer mail media admission', () => {
     expect(
       botItemMailImageBlocks({
         from_handle: 'term_worker',
-        payload: JSON.stringify({ mailImages: [outside, join(root, '..', 'shot.png'), folder] })
+        payload: JSON.stringify({ mailImages: [outside, join(root, '..', 'shot.png')] })
       })
     ).toEqual([])
+    // Image blocks only check that the path sits in the store. A directory still parses;
+    // existence is readStoreAttachment's job, and admission uses that.
+    expect(
+      botItemMailImageBlocks({
+        from_handle: 'term_worker',
+        payload: JSON.stringify({ mailImages: [folder] })
+      })
+    ).toEqual([{ type: 'image-ref', path: folder }])
     expect(
       botItemMailImageBlocks({
         from_handle: 'term_worker',
@@ -119,10 +127,12 @@ describe('peer mail media admission', () => {
     expect(
       payloadWithMailImages(JSON.stringify({ taskId: 'task_1', mailImages: [outside] }), [shot])
     ).toBe(JSON.stringify({ taskId: 'task_1', mailImages: [shot] }))
-    expect(() => admitCommittedMailAttachments(root, [outside], 'delivered')).toThrow(
+    await expect(admitCommittedMailAttachments(root, [outside], 'delivered')).rejects.toThrow(
       /attachment store/
     )
-    expect(admitCommittedMailAttachments(root, [shot, clip], 'delivered').images).toEqual([shot])
+    expect((await admitCommittedMailAttachments(root, [shot, clip], 'delivered')).images).toEqual([
+      shot
+    ])
   })
 
   it('refuses a stored file over the per-file limit and a relative send path before copying', async () => {
@@ -131,7 +141,7 @@ describe('peer mail media admission', () => {
       await handle.truncate(AGENT_SESSION_ATTACHMENT_MAX_BYTES + 1)
       await handle.close()
     })
-    expect(readStoreAttachment(root, big).kind).toBe('too-large')
+    expect((await readStoreAttachment(root, big)).kind).toBe('too-large')
     await expect(assertReadableMailFiles(['shot.png'])).rejects.toThrow(/full path/)
     expect(() => pullableAttachmentName('..\\shot.png')).toThrow(/sending chat store/)
   })
@@ -149,7 +159,7 @@ describe('peer mail media admission', () => {
       }
     })
     expect(peerMailMediaRef(path)).toMatchObject({ name: 'clip.mp4', kind: 'video' })
-    expect(readStoreAttachment(root, path).kind).toBe('ok')
+    expect((await readStoreAttachment(root, path)).kind).toBe('ok')
     expect(await readFile(path)).toEqual(bytes)
   })
 })

@@ -30,7 +30,7 @@ export function agentSessionFollowUpAction(
       return 'queue'
     case 'interrupt-only':
       return 'interrupt'
-    default:
+    case undefined:
       return undefined
   }
 }

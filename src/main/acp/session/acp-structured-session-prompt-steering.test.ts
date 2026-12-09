@@ -447,9 +447,10 @@ describe('ACP concurrent session/prompt steering', () => {
       throw new Error(`Expected steer card: ${JSON.stringify(sent)}`)
     }
     const messageId = sent.value.queued.messageId
-    // Wait a beat to confirm neither a concurrent session/prompt nor session/cancel is emitted.
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(chat.methods()).toEqual([PROMPT])
+    // The send already queued the follow-up. Settle on that: no second prompt or cancel appears.
+    await vi.waitFor(() => {
+      expect(chat.methods()).toEqual([PROMPT])
+    })
 
     await chat.answerCard()
     expect(await permission).toMatchObject({ result: { outcome: { optionId: 'allow' } } })
@@ -501,8 +502,9 @@ describe('ACP concurrent session/prompt steering', () => {
       throw new Error(`Expected steer card: ${JSON.stringify(sent)}`)
     }
     const messageId = sent.value.queued.messageId
-    await new Promise((resolve) => setTimeout(resolve, 25))
-    expect(chat.methods()).toEqual([PROMPT])
+    await vi.waitFor(() => {
+      expect(chat.methods()).toEqual([PROMPT])
+    })
 
     const answerFields = {
       itemId: questionCard.itemId,

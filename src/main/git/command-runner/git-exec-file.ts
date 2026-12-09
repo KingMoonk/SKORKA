@@ -47,6 +47,18 @@ import { trackGitRefMutation } from './git-ref-mutation-state'
 import { routeLocalGitOptions, runAdmittedWslGit } from './host-routing/local-git-runtime-route'
 import { gitRunsIn } from './host-routing/git-runs-in'
 
+const gitCaptureText = (value: string | Buffer): string =>
+  typeof value === 'string' ? value : value.toString('utf8')
+function capturedGitTextResult(
+  result: { stdout: string | Buffer; stderr: string | Buffer },
+  resolved: ResolvedCommand
+) {
+  return {
+    stdout: readCapturedGitString(gitCaptureText(result.stdout), resolved),
+    stderr: gitCaptureText(result.stderr)
+  }
+}
+
 async function gitExecFileAsyncUnlocked(
   args: string[],
   options: GitExecOptions,
@@ -162,7 +174,7 @@ async function gitExecFileAsyncUnlocked(
         const captureOptions = {
           cwd: command.cwd,
           ownedPosixGroup: process.platform !== 'win32' && !command.wsl,
-          encoding: (options.encoding ?? 'utf-8') as BufferEncoding,
+          encoding: options.encoding ?? 'utf-8',
           maxBuffer: options.maxBuffer,
           timeout: timeoutMs,
           stdin: options.stdin,
@@ -224,10 +236,7 @@ async function gitExecFileAsyncUnlocked(
             result = await capture(fallback)
             // Why: matching failures can be normal Git control flow; only a successful login retry proves the direct environment was insufficient.
             disableDirectWslGitAfterSuccessfulFallback(wasMissing, resolved)
-            return {
-              stdout: readCapturedGitString(result.stdout as string, fallback),
-              stderr: result.stderr as string
-            }
+            return capturedGitTextResult(result, fallback)
           }
           if (isStaleHostGitBinaryError(error, resolved, gitPathRetried, options.signal)) {
             // Cached git.exe is gone; drop it and resolve once more before failing the spawn.
@@ -239,20 +248,14 @@ async function gitExecFileAsyncUnlocked(
             }
             resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
             result = await capture(resolved)
-            return {
-              stdout: readCapturedGitString(result.stdout as string, resolved),
-              stderr: result.stderr as string
-            }
+            return capturedGitTextResult(result, resolved)
           }
           if (options.useConfiguredSshCommandForNetwork && error && typeof error === 'object') {
             Object.assign(error, { gitSshPolicyMode: policy.mode })
           }
           throw error
         }
-        return {
-          stdout: readCapturedGitString(result.stdout as string, resolved),
-          stderr: result.stderr as string
-        }
+        return capturedGitTextResult(result, resolved)
       }
       try {
         options.admissionSignal?.throwIfAborted()

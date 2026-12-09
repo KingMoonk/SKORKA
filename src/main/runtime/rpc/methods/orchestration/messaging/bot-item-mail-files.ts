@@ -54,7 +54,7 @@ export async function withItemMailFiles<T extends ItemMail>(
       )
     }
     // Only committed files in this store are named. A caller's path outside it is refused.
-    admitCommittedMailAttachments(root, uploaded, 'sent')
+    await admitCommittedMailAttachments(root, uploaded, 'sent')
   }
   await runtime.ensureStructuredAgentSessionHost().catch(() => undefined)
   const others = uploaded.filter((path) => !isAgentInlineImagePath(path))

@@ -34,6 +34,18 @@ function isProbeParams(params: unknown): boolean {
   return typeof params === 'object' && params !== null && Object.keys(params).length === 0
 }
 
+function readInterjectionId(params: unknown): string {
+  if (
+    typeof params === 'object' &&
+    params !== null &&
+    'interjectionId' in params &&
+    typeof params.interjectionId === 'string'
+  ) {
+    return params.interjectionId
+  }
+  throw new Error('interject frame is missing interjectionId')
+}
+
 async function openGrokChat(options: { probeUnsupported?: boolean } = {}) {
   const base = acpLaunchSpecFor('grok')!
   const spec = { ...base, resumePreference: 'resume' as const }
@@ -266,7 +278,7 @@ describe('Grok _x.ai/interject native steering', () => {
       chat.agent.notify('_x.ai/session/interjection', {
         sessionId: SESSION,
         text,
-        interjectionId: (interject.params as { interjectionId: string }).interjectionId
+        interjectionId: readInterjectionId(interject.params)
       })
       chat.agent.reply(interject, { result: { status: 'queued' } })
 
