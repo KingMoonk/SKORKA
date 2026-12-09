@@ -172,7 +172,7 @@ async function openAntigravityChat(options: { stopGraceMs?: number } = {}) {
     })
   }
   const mail = async (text = MAIL_TEXT) => {
-    const result = await rig.send(text, 'queue-if-active', { internal: true, from: MAIL }).result
+    const result = await rig.send(text, undefined, { internal: true, from: MAIL }).result
     if (!result.ok || !('queued' in result.value)) {
       throw new Error(`Expected a mail card: ${JSON.stringify(result)}`)
     }
@@ -338,8 +338,11 @@ describe('ACP concurrent session/prompt steering', () => {
     expect(await chat.submissions(secondMail)).toEqual([])
     expect(chat.methods()).toEqual([PROMPT, PROMPT])
 
-    // When the first turn yields, steer 1 promotes and the host immediately injects steer 2.
+    // Mail stays one at a time. Ending the original turn promotes steer 1, which
+    // still occupies the route, so the follow-up injects only after that steer ends.
     await chat.finish()
+    expect(chat.methods()).toEqual([PROMPT, PROMPT])
+    chat.agent.reply(steer1, { stopReason: 'end_turn' })
     const steer2 = await chat.request(PROMPT, 2)
     expect(steer2.params).toEqual({
       sessionId: SESSION,
@@ -347,7 +350,6 @@ describe('ACP concurrent session/prompt steering', () => {
     })
     expect(chat.methods()).toEqual([PROMPT, PROMPT, PROMPT])
 
-    chat.agent.reply(steer1, { stopReason: 'end_turn' })
     chat.agent.reply(steer2, { stopReason: 'end_turn' })
     await eventually(async () => {
       expect(await chat.submissions(firstMail)).toMatchObject([{ dispatchState: 'accepted' }])
