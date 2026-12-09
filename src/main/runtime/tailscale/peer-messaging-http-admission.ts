@@ -32,11 +32,19 @@ export type PeerHttpAdmissionDeps = {
   requestApproval?: PeerApprovalCallback | null
 }
 
-function isLoopbackAddress(address: string | undefined): boolean {
-  if (!address) {
-    return false
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function bufferChunk(chunk: unknown): Buffer {
+  if (typeof chunk === 'string' || chunk instanceof Uint8Array) {
+    return Buffer.from(chunk)
   }
-  const normalized = address.trim().toLowerCase()
+  throw new Error('peer message body chunk was not bytes')
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  const normalized = address?.trim().toLowerCase() ?? ''
   return (
     normalized === '127.0.0.1' ||
     normalized === '::1' ||
@@ -48,15 +56,9 @@ function isLoopbackAddress(address: string | undefined): boolean {
 
 export function headerValue(req: IncomingMessage, name: string): string | undefined {
   const raw = req.headers[name.toLowerCase()]
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim()
-    return trimmed.length > 0 ? trimmed : undefined
-  }
-  if (Array.isArray(raw) && raw.length > 0) {
-    const trimmed = raw[0]?.trim()
-    return trimmed && trimmed.length > 0 ? trimmed : undefined
-  }
-  return undefined
+  const value = Array.isArray(raw) ? raw[0] : raw
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  return trimmed.length > 0 ? trimmed : undefined
 }
 
 function tokensEqual(candidate: string | undefined, expected: string | undefined): boolean {
@@ -100,7 +102,7 @@ export async function readBoundedJsonBody(
   const chunks: Buffer[] = []
   let total = 0
   for await (const chunk of req) {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : (chunk as Buffer)
+    const buf = bufferChunk(chunk)
     total += buf.byteLength
     if (total > maxBytes) {
       return { ok: false, status: 413, error: 'request body too large' }
@@ -109,10 +111,10 @@ export async function readBoundedJsonBody(
   }
   try {
     const parsed: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    if (!isRecord(parsed)) {
       return { ok: false, status: 400, error: 'request body must be a JSON object' }
     }
-    return { ok: true, value: parsed as Record<string, unknown> }
+    return { ok: true, value: parsed }
   } catch {
     return { ok: false, status: 400, error: 'invalid JSON body' }
   }
@@ -170,7 +172,7 @@ export async function admitSocketPeer(
   if (isLoopbackAddress(remoteAddress)) {
     const providedToken = headerValue(req, 'x-orca-peer-test-token')
     if (!tokensEqual(providedToken, config.localTestToken)) {
-      deps.audit.record({
+      await deps.audit.record({
         direction: 'inbound',
         peerLogin: 'loopback',
         decision: 'denied',
@@ -210,7 +212,7 @@ export async function admitSocketPeer(
   }
 
   if (!isTailnetIp(remoteAddress)) {
-    deps.audit.record({
+    await deps.audit.record({
       direction: 'inbound',
       peerLogin: remoteAddress || 'unknown',
       decision: 'denied',
@@ -229,7 +231,7 @@ export async function admitSocketPeer(
       getActiveTailscaleTransport()?.resolveSocketPeer(addr, port) ?? Promise.resolve(null))
   const identity = await resolvePeer(remoteAddress, remotePort).catch(() => null)
   if (!identity || identity.verifiedBy !== 'tailscale-whois') {
-    deps.audit.record({
+    await deps.audit.record({
       direction: 'inbound',
       peerLogin: identity?.userLogin ?? remoteAddress,
       peerNode: identity?.nodeId,
@@ -283,11 +285,11 @@ async function enforcePeerPolicy(
     })
     if (decision.approved) {
       if (decision.rememberPeer) {
-        deps.policy.rememberPeer(sender.login)
+        await deps.policy.rememberPeer(sender.login)
       }
       return { ok: true, sender }
     }
-    deps.audit.record({
+    await deps.audit.record({
       direction: 'inbound',
       peerLogin: sender.login,
       peerNode: sender.nodeId,
@@ -298,7 +300,7 @@ async function enforcePeerPolicy(
     return { ok: false, status: 403, reason: 'sender was not approved' }
   }
 
-  deps.audit.record({
+  await deps.audit.record({
     direction: 'inbound',
     peerLogin: sender.login,
     peerNode: sender.nodeId,

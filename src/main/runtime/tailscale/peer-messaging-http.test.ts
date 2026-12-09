@@ -1,6 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -38,6 +37,46 @@ function makeTempDir(): string {
   return dir
 }
 
+function listeningPort(server: HttpServer): number {
+  const address = server.address()
+  if (address === null || typeof address === 'string') {
+    throw new Error('peer messaging test server is not listening on a TCP port')
+  }
+  return address.port
+}
+
+function isIncomingMessage(value: object): value is IncomingMessage {
+  return 'method' in value && 'url' in value && 'headers' in value && 'socket' in value
+}
+
+function isServerResponse(value: object): value is ServerResponse {
+  return 'writeHead' in value && 'write' in value && 'end' in value
+}
+
+function isStructuredHost(value: object): value is StructuredAgentSessionHost {
+  return 'deps' in value && 'agentRunning' in value && 'send' in value
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readString(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  if (typeof value !== 'string') {
+    throw new Error(`expected ${key} to be a string`)
+  }
+  return value
+}
+
+function readJsonObject(text: string): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(text)
+  if (!isRecord(parsed)) {
+    throw new Error('expected a JSON object')
+  }
+  return parsed
+}
+
 async function listenServer(server: HttpServer): Promise<number> {
   servers.push(server)
   await new Promise<void>((resolve, reject) => {
@@ -47,7 +86,7 @@ async function listenServer(server: HttpServer): Promise<number> {
       resolve()
     })
   })
-  return (server.address() as AddressInfo).port
+  return listeningPort(server)
 }
 
 afterEach(async () => {
@@ -81,16 +120,22 @@ async function invokeSyntheticHandler(
   const bodyChunks = input.body
     ? [Buffer.isBuffer(input.body) ? input.body : Buffer.from(input.body)]
     : []
-  const req = Readable.from(bodyChunks) as unknown as IncomingMessage
-  req.method = input.method
-  req.url = input.url
-  req.headers = Object.fromEntries(
-    Object.entries(input.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])
-  )
-  ;(req as unknown as { socket: { remoteAddress: string; remotePort: number } }).socket = {
-    remoteAddress: input.remoteAddress,
-    remotePort: input.remotePort ?? 51234
+  const reqStream = Readable.from(bodyChunks)
+  Object.assign(reqStream, {
+    method: input.method,
+    url: input.url,
+    headers: Object.fromEntries(
+      Object.entries(input.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v])
+    ),
+    socket: {
+      remoteAddress: input.remoteAddress,
+      remotePort: input.remotePort ?? 51234
+    }
+  })
+  if (!isIncomingMessage(reqStream)) {
+    throw new Error('synthetic peer request is missing HTTP fields')
   }
+  const req = reqStream
 
   let status = 200
   const responseHeaders: Record<string, string> = {}
@@ -124,7 +169,10 @@ async function invokeSyntheticHandler(
     once() {
       return this
     }
-  } as unknown as ServerResponse
+  }
+  if (!isServerResponse(res)) {
+    throw new Error('synthetic peer response is missing HTTP fields')
+  }
 
   const handled = await handler(req, res)
   return { handled, status, headers: responseHeaders, body: Buffer.concat(outChunks) }
@@ -136,7 +184,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const store = new AgentSessionAttachmentStore(join(dir, 'agent-session-attachments'), {
       hasSession: () => true
     })
-    const security = createPeerMessagingSecurityContext({
+    const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
         allowedLogins: ['brother@example.com'],
@@ -209,13 +257,14 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
       remoteAddress: '100.64.0.10'
     })
     expect(allowedRes.status).toBe(200)
-    const health = JSON.parse(allowedRes.body.toString('utf8')) as {
-      ok: boolean
-      peer: { login: string; verifiedBy: string }
+    const health = readJsonObject(allowedRes.body.toString('utf8'))
+    const peer = health.peer
+    if (!isRecord(peer)) {
+      throw new Error('health response was missing peer')
     }
     expect(health.ok).toBe(true)
-    expect(health.peer.login).toBe('brother@example.com')
-    expect(health.peer.verifiedBy).toBe('tailscale-whois')
+    expect(readString(peer, 'login')).toBe('brother@example.com')
+    expect(readString(peer, 'verifiedBy')).toBe('tailscale-whois')
 
     // Unlisted tailnet IP rejected 403 in block_unlisted mode.
     const unlistedRes = await invokeSyntheticHandler(handler, {
@@ -230,7 +279,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const dir = makeTempDir()
     const storeDir = join(dir, 'agent-session-attachments')
     const store = new AgentSessionAttachmentStore(storeDir, { hasSession: () => true })
-    const security = createPeerMessagingSecurityContext({
+    const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
         allowedLogins: ['brother@example.com'],
@@ -259,21 +308,22 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
       body: mediaBytes
     })
     expect(uploadRes.status).toBe(201)
-    const uploaded = (await uploadRes.json()) as {
-      uploadId: string
-      name: string
-      path: string
-      mediaUrl: string
-      mimeType: string
-      kind: string
+    const uploadedBody: unknown = await uploadRes.json()
+    if (!isRecord(uploadedBody)) {
+      throw new Error('upload response was not a JSON object')
     }
-    expect(uploaded.kind).toBe('video')
-    expect(uploaded.mimeType).toBe('video/mp4')
-    expect(uploaded.mediaUrl).toBe(`orca-peer-media://attachment/${uploaded.uploadId}/clip.mp4`)
+    const uploaded = uploadedBody
+    const uploadId = readString(uploaded, 'uploadId')
+    const uploadedName = readString(uploaded, 'name')
+    expect(readString(uploaded, 'kind')).toBe('video')
+    expect(readString(uploaded, 'mimeType')).toBe('video/mp4')
+    expect(readString(uploaded, 'mediaUrl')).toBe(
+      `orca-peer-media://attachment/${uploadId}/clip.mp4`
+    )
 
     // HTTP Range 206 partial content over /peer-messaging/media.
     const rangeRes = await fetch(
-      `http://127.0.0.1:${port}/peer-messaging/media/${uploaded.uploadId}/${uploaded.name}`,
+      `http://127.0.0.1:${port}/peer-messaging/media/${uploadId}/${uploadedName}`,
       { headers: { ...headers, Range: 'bytes=4-9' } }
     )
     expect(rangeRes.status).toBe(206)
@@ -285,7 +335,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     // Local Electron protocol orca-peer-media:// also answers Range 206 with nosniff.
     const protocolHandler = createPeerMediaRequestHandler({ getStore: () => store })
     const protoRes = await protocolHandler(
-      new Request(uploaded.mediaUrl, { headers: { Range: 'bytes=10-' } })
+      new Request(readString(uploaded, 'mediaUrl'), { headers: { Range: 'bytes=10-' } })
     )
     expect(protoRes.status).toBe(206)
     expect(protoRes.headers.get('content-range')).toBe('bytes 10-15/16')
@@ -294,7 +344,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
 
     // Encoded path traversal refused with 403.
     const traversalRes = await fetch(
-      `http://127.0.0.1:${port}/peer-messaging/media/${uploaded.uploadId}/..%2F..%2Fsecret.txt`,
+      `http://127.0.0.1:${port}/peer-messaging/media/${uploadId}/..%2F..%2Fsecret.txt`,
       { headers }
     )
     expect(traversalRes.status).toBe(403)
@@ -302,7 +352,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     // Symlink escape inside store rejected (readStoreAttachment returns missing -> 404).
     const secretFile = join(dir, 'outside-secret.txt')
     writeFileSync(secretFile, 'top-secret')
-    const symlinkPath = join(storeDir, uploaded.uploadId, 'escape.txt')
+    const symlinkPath = join(storeDir, uploadId, 'escape.txt')
     let symlinkCreated = false
     try {
       symlinkSync(secretFile, symlinkPath)
@@ -312,7 +362,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     }
     if (symlinkCreated) {
       const escapeRes = await fetch(
-        `http://127.0.0.1:${port}/peer-messaging/media/${uploaded.uploadId}/escape.txt`,
+        `http://127.0.0.1:${port}/peer-messaging/media/${uploadId}/escape.txt`,
         { headers }
       )
       expect([403, 404]).toContain(escapeRes.status)
@@ -324,7 +374,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const store = new AgentSessionAttachmentStore(join(dir, 'agent-session-attachments'), {
       hasSession: () => true
     })
-    const security = createPeerMessagingSecurityContext({
+    const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
         allowedLogins: ['brother@example.com'],
@@ -421,7 +471,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
       join(remoteDir, 'agent-session-attachments'),
       { hasSession: () => true }
     )
-    const remoteSecurity = createPeerMessagingSecurityContext({
+    const remoteSecurity = await createPeerMessagingSecurityContext({
       userDataPath: remoteDir,
       initialPolicy: {
         allowedLogins: ['local-test'],
@@ -444,7 +494,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
       approved: true,
       rememberPeer: true
     })
-    const localSecurity = createPeerMessagingSecurityContext({
+    const localSecurity = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
         allowedLogins: [],
@@ -537,7 +587,14 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
     if (!stagedOutcome.ok) {
       throw new Error(stagedOutcome.error)
     }
-    const staged = stagedOutcome.value as { path: string; mediaUrl: string }
+    if (
+      !isRecord(stagedOutcome.value) ||
+      typeof stagedOutcome.value.path !== 'string' ||
+      typeof stagedOutcome.value.mediaUrl !== 'string'
+    ) {
+      throw new Error('media.stageFile did not return a staged attachment')
+    }
+    const staged = stagedOutcome.value
     expect(staged.mediaUrl).toMatch(/^orca-peer-media:\/\/attachment\//)
 
     const panelUrlOutcome = await executePluginHostCall({
@@ -629,7 +686,14 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
     const auditEntries = readFileSync(localSecurity.audit.filePath, 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as { direction: string; decision: string; peerLogin: string })
+      .map((line) => {
+        const entry = readJsonObject(line)
+        return {
+          direction: readString(entry, 'direction'),
+          decision: readString(entry, 'decision'),
+          peerLogin: readString(entry, 'peerLogin')
+        }
+      })
     expect(auditEntries.map((e) => e.decision)).toEqual(['denied', 'approved', 'allowed'])
     expect(auditEntries.every((e) => e.direction === 'outbound')).toBe(true)
   })
@@ -639,7 +703,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
     const store = new AgentSessionAttachmentStore(join(dir, 'agent-session-attachments'), {
       hasSession: () => true
     })
-    const security = createPeerMessagingSecurityContext({
+    const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: { toolGateMode: 'prompt_on_external_turn' },
       requestApproval: async () => ({ approved: false })
@@ -699,7 +763,10 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
         }
       ),
       waitForSendSettlement: vi.fn()
-    } as unknown as StructuredAgentSessionHost
+    }
+    if (!isStructuredHost(fakeHost)) {
+      throw new Error('structured session host stub is incomplete')
+    }
     setStructuredAgentSessionHost(fakeHost)
 
     const peerMessaging = createDefaultPluginPeerMessagingServices({
@@ -743,7 +810,10 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
     if (!listed.ok) {
       throw new Error(listed.error)
     }
-    expect((listed.value as { sessions: unknown[] }).sessions).toEqual([
+    if (!isRecord(listed.value) || !Array.isArray(listed.value.sessions)) {
+      throw new Error('sessions.list did not return sessions')
+    }
+    expect(listed.value.sessions).toEqual([
       {
         sessionId: 'sess-godot',
         workspaceId: 'ws-1',

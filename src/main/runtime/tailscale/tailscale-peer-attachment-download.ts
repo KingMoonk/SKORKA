@@ -14,7 +14,7 @@ import {
   buildDescriptorFromPath,
   createCancellationBridge,
   normalizeExpectedSha256
-} from './tailscale-peer-attachment-helpers'
+} from './tailscale-peer-attachment-rpc'
 
 type DownloadConfig = {
   call: PeerAttachmentRpcCaller

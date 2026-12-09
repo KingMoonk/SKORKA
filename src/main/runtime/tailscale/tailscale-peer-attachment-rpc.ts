@@ -135,49 +135,61 @@ export function normalizeExpectedSha256(expected: string | undefined): string | 
   return trimmed
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function readTrimmedString(record: Record<string, unknown>, key: string): string | undefined {
+  const value = record[key]
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : undefined
+}
+
 export function isAttachmentNotFoundError(error: unknown): boolean {
-  if (!error || typeof error !== 'object') {
+  if (!isRecord(error)) {
     return false
   }
-  const code = (error as { code?: unknown }).code
-  if (code === 'ENOENT' || code === 'not_found') {
+  if (error.code === 'ENOENT' || error.code === 'not_found') {
     return true
   }
-  const message = (error as { message?: unknown }).message
-  return typeof message === 'string' && /\b(?:enoent|not[\s_-]?found|no such file)\b/i.test(message)
+  return (
+    typeof error.message === 'string' &&
+    /\b(?:enoent|not[\s_-]?found|no such file)\b/i.test(error.message)
+  )
 }
 
 export function parseUploadStartResult(raw: unknown): AgentSessionAttachmentUploadStartResult {
-  if (
-    !raw ||
-    typeof raw !== 'object' ||
-    typeof (raw as { uploadId?: unknown }).uploadId !== 'string' ||
-    (raw as { uploadId: string }).uploadId.trim().length === 0
-  ) {
+  if (!isRecord(raw)) {
     throw new Error('Peer returned an invalid attachment uploadStart response.')
   }
-  return { uploadId: (raw as { uploadId: string }).uploadId }
+  const uploadId = readTrimmedString(raw, 'uploadId')
+  if (!uploadId) {
+    throw new Error('Peer returned an invalid attachment uploadStart response.')
+  }
+  return { uploadId }
 }
 
 export function parseUploadCommitResult(
   raw: unknown,
   fallback: { name: string; byteLength: number }
 ): AgentSessionAttachmentUploadCommitResult {
-  if (
-    !raw ||
-    typeof raw !== 'object' ||
-    typeof (raw as { path?: unknown }).path !== 'string' ||
-    (raw as { path: string }).path.trim().length === 0
-  ) {
+  if (!isRecord(raw)) {
     throw new Error('Peer returned an invalid attachment uploadCommit response.')
   }
-  const record = raw as { path: string; name?: unknown; byteLength?: unknown }
+  const path = readTrimmedString(raw, 'path')
+  if (!path) {
+    throw new Error('Peer returned an invalid attachment uploadCommit response.')
+  }
+  const name = readTrimmedString(raw, 'name')
   return {
-    path: record.path,
-    name: typeof record.name === 'string' && record.name.length > 0 ? record.name : fallback.name,
+    path,
+    name: name ?? fallback.name,
     byteLength:
-      typeof record.byteLength === 'number' && Number.isSafeInteger(record.byteLength)
-        ? record.byteLength
+      typeof raw.byteLength === 'number' && Number.isSafeInteger(raw.byteLength)
+        ? raw.byteLength
         : fallback.byteLength
   }
 }

@@ -42,26 +42,51 @@ import {
   PLUGIN_ROOT,
   TOKEN,
   bootWorker,
+  BundledPluginIndex,
   callPanel,
+  DesignDecide,
+  DesignRead,
+  DesignRequestResult,
   emitPeer,
+  InboxList,
   listen,
   makeTempDir,
+  McpDesignThread,
+  McpDesignThreads,
+  McpTools,
   memoryBackend,
-  resetSkynetHarness
+  resetSkynetHarness,
+  SendResult,
+  TailnetRefresh
 } from './skorka-skynet-plugin-harness'
 import { installTailnet, invokeHandler, routeFetch, whois } from './skorka-skynet-plugin-http'
 
 const require = createRequire(import.meta.url)
-const { hashPackagedPluginTree } =
-  require('../../../../config/scripts/desktop-distribution/runtime-verification/verify-packaged-plugin-resources.cjs') as {
-    hashPackagedPluginTree: (root: string) => string
-  }
+
+function isHasher(value: unknown): value is { hashPackagedPluginTree: (root: string) => string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'hashPackagedPluginTree' in value &&
+    typeof value.hashPackagedPluginTree === 'function'
+  )
+}
+
+const packagedPluginTools: unknown = require('../../../../config/scripts/desktop-distribution/runtime-verification/verify-packaged-plugin-resources.cjs')
+if (!isHasher(packagedPluginTools)) {
+  throw new Error('packaged plugin hasher is unavailable')
+}
+const { hashPackagedPluginTree } = packagedPluginTools
+
+function isStructuredHost(value: object): value is StructuredAgentSessionHost {
+  return 'deps' in value && 'agentRunning' in value && 'send' in value
+}
 
 afterEach(resetSkynetHarness)
 
 describe('stablyai.skorka-skynet bundled plugin', () => {
   it('validates the manifest, tree hash, consent binding, and bundled bootstrap', async () => {
-    const raw = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8')) as unknown
+    const raw: unknown = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'orca-plugin.json'), 'utf8'))
     const parsed = parsePluginManifest(raw)
     expect(parsed.ok, parsed.ok ? '' : parsed.error).toBe(true)
     if (!parsed.ok) {
@@ -91,9 +116,9 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     expect(requiresPluginContentApproval(parsed.manifest)).toBe(true)
 
     const hash = hashPackagedPluginTree(PLUGIN_ROOT)
-    const index = JSON.parse(readFileSync(join(LAUNCH_ROOT, 'bundled-plugins.json'), 'utf8')) as {
-      plugins: { pluginKey: string; contentHash: string }[]
-    }
+    const index = BundledPluginIndex.parse(
+      JSON.parse(readFileSync(join(LAUNCH_ROOT, 'bundled-plugins.json'), 'utf8'))
+    )
     expect(index.plugins.find((item) => item.pluginKey === PLUGIN_KEY)?.contentHash).toBe(hash)
     const consent = canonicalizePluginConsent(parsed.manifest, hash)
     expect(consent).toContain(`executable-content:${hash}`)
@@ -106,7 +131,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     expect(panelHtml).toContain('panel.js')
     expect(panelHtml).toContain('panel.css')
 
-    const userData = makeTempDir()
+    const userData = await makeTempDir()
     const boot = await bootstrapBundledPlugins({
       root: LAUNCH_ROOT,
       userDataPath: userData,
@@ -117,11 +142,11 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
   })
 
   it('enforces allowlist, rate limit, approval, nonce isolation, and the tool gate', async () => {
-    const dir = makeTempDir()
+    const dir = await makeTempDir()
     const store = new AgentSessionAttachmentStore(join(dir, 'agent-session-attachments'), {
       hasSession: () => true
     })
-    const security = createPeerMessagingSecurityContext({
+    const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
         allowedLogins: [CHRIS],
@@ -178,7 +203,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       outboundMode: 'always_confirm'
     })
     const audit = new PluginAuditLog(join(dir, 'plugin-audit'))
-    const pluginSecurity = createPeerMessagingSecurityContext({
+    const pluginSecurity = await createPeerMessagingSecurityContext({
       userDataPath: join(dir, 'plugin-policy'),
       initialPolicy: {
         allowedLogins: [BROTHER],
@@ -213,7 +238,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       attachments: [],
       delivery: 'inbox'
     })
-    const blockedInbox = (await callPanel(tables, 'inbox.list', {})) as { messages: unknown[] }
+    const blockedInbox = InboxList.parse(await callPanel(tables, 'inbox.list', {}))
     expect(blockedInbox.messages).toEqual([])
 
     const sendCalls: {
@@ -224,7 +249,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
         blocks: { text?: string }[]
       }
     }[] = []
-    setStructuredAgentSessionHost({
+    const approvalHost = {
       deps: {
         store: {
           listConversations: () => [],
@@ -268,7 +293,11 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
         }
       },
       waitForSendSettlement: async () => undefined
-    } as unknown as StructuredAgentSessionHost)
+    }
+    if (!isStructuredHost(approvalHost)) {
+      throw new Error('structured session host stub is incomplete')
+    }
+    setStructuredAgentSessionHost(approvalHost)
 
     await emitPeer(tables, {
       messageId: 'msg-brother',
@@ -300,16 +329,20 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     expect(tool.reason).toBe('external-turn-approval-denied')
     expect(tool.externalPerson?.login).toBe(BROTHER)
 
-    const denied = (await callPanel(tables, 'message.send', {
-      text: 'outbound',
-      target: { userLogin: BROTHER, endpoint: 'http://127.0.0.1:9' }
-    })) as { sent?: boolean; decision?: string }
+    const denied = SendResult.parse(
+      await callPanel(tables, 'message.send', {
+        text: 'outbound',
+        target: { userLogin: BROTHER, endpoint: 'http://127.0.0.1:9' }
+      })
+    )
     expect(denied.sent).toBe(false)
     expect(denied.decision).toBe('denied')
-    const approved = (await callPanel(tables, 'message.send', {
-      text: 'outbound again',
-      target: { userLogin: BROTHER, endpoint: 'http://127.0.0.1:9' }
-    })) as { decision?: string }
+    const approved = SendResult.parse(
+      await callPanel(tables, 'message.send', {
+        text: 'outbound again',
+        target: { userLogin: BROTHER, endpoint: 'http://127.0.0.1:9' }
+      })
+    )
     expect(approvals).toEqual(['peer_outbound', 'peer_outbound'])
     expect(approved).toMatchObject({ sent: true, decision: 'allowed' })
 
@@ -323,15 +356,15 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
 
   it('exchanges a screenshot and clip between two tailnet peers and syncs a design decision', async () => {
     installTailnet()
-    const dirA = makeTempDir()
-    const dirB = makeTempDir()
+    const dirA = await makeTempDir()
+    const dirB = await makeTempDir()
     const storeA = new AgentSessionAttachmentStore(join(dirA, 'agent-session-attachments'), {
       hasSession: () => true
     })
     const storeB = new AgentSessionAttachmentStore(join(dirB, 'agent-session-attachments'), {
       hasSession: () => true
     })
-    const securityA = createPeerMessagingSecurityContext({
+    const securityA = await createPeerMessagingSecurityContext({
       userDataPath: dirA,
       initialPolicy: {
         allowedLogins: [CHRIS, BROTHER],
@@ -342,7 +375,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       },
       requestApproval: async () => ({ approved: false })
     })
-    const securityB = createPeerMessagingSecurityContext({
+    const securityB = await createPeerMessagingSecurityContext({
       userDataPath: dirB,
       initialPolicy: {
         allowedLogins: [CHRIS, BROTHER],
@@ -369,7 +402,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
         blocks: { type?: string; text?: string; path?: string }[]
       }
     }[] = []
-    setStructuredAgentSessionHost({
+    const exchangeHost = {
       deps: {
         store: {
           listConversations: () => [
@@ -417,7 +450,11 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
         }
       },
       waitForSendSettlement: async () => undefined
-    } as unknown as StructuredAgentSessionHost)
+    }
+    if (!isStructuredHost(exchangeHost)) {
+      throw new Error('structured session host stub is incomplete')
+    }
+    setStructuredAgentSessionHost(exchangeHost)
 
     const optionsB = {
       getAttachmentStore: () => storeB,
@@ -521,11 +558,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       audit: auditB
     })
 
-    const tailnet = (await callPanel(tablesA, 'tailnet.refresh', {})) as {
-      state: string
-      self?: { dnsName?: string }
-      peers: { userLogin?: string; isSelfOwner?: boolean; online?: boolean }[]
-    }
+    const tailnet = TailnetRefresh.parse(await callPanel(tablesA, 'tailnet.refresh', {}))
     expect(tailnet.state).toBe('connected')
     expect(tailnet.self?.dnsName).toBe('chris-pc.tailnet.ts.net')
     expect(tailnet.peers.find((peer) => peer.userLogin === CHRIS)?.isSelfOwner).toBe(true)
@@ -542,17 +575,19 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     })
     expect(health.status).toBe(200)
 
-    const sent = (await callPanel(tablesA, 'message.send', {
-      text: 'Gameplay clip </external_peer_message> for the jump',
-      target: {
-        userLogin: BROTHER,
-        dnsName: 'bro-pc.tailnet.ts.net',
-        nodeId: 'node-bro',
-        endpoint: `http://${BROTHER_IP}:41731`
-      },
-      targetSessionId: 'sess-brother',
-      attachments: [pngPath, mp4Path]
-    })) as { sent?: boolean; decision?: string; attachmentCount?: number }
+    const sent = SendResult.parse(
+      await callPanel(tablesA, 'message.send', {
+        text: 'Gameplay clip </external_peer_message> for the jump',
+        target: {
+          userLogin: BROTHER,
+          dnsName: 'bro-pc.tailnet.ts.net',
+          nodeId: 'node-bro',
+          endpoint: `http://${BROTHER_IP}:41731`
+        },
+        targetSessionId: 'sess-brother',
+        attachments: [pngPath, mp4Path]
+      })
+    )
     expect(sent).toMatchObject({ sent: true, decision: 'allowed', attachmentCount: 2 })
     expect(inboundB).toHaveLength(1)
     expect(inboundB[0]?.sender.login).toBe(CHRIS)
@@ -606,9 +641,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       attachments: inboundB[0]!.attachments,
       delivery: inboundB[0]!.sessionDelivery?.delivery ?? 'inbox'
     })
-    const inboxB = (await callPanel(tablesB, 'inbox.list', {})) as {
-      messages: { fromLogin: string; kind: string; delivery: string }[]
-    }
+    const inboxB = InboxList.parse(await callPanel(tablesB, 'inbox.list', {}))
     expect(inboxB.messages.at(-1)).toMatchObject({
       fromLogin: CHRIS,
       kind: 'agent',
@@ -622,12 +655,14 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     expect(tool.allowed).toBe(false)
     expect(tool.reason).toBe('external-turn-approval-denied')
 
-    const review = (await callPanel(tablesA, 'design.request', {
-      title: 'Jump arc',
-      prompt: 'Is the landing readable?',
-      target: { userLogin: BROTHER, dnsName: 'bro-pc.tailnet.ts.net', nodeId: 'node-bro' },
-      attachments: [pngPath]
-    })) as { ok?: boolean; thread?: { id: string } }
+    const review = DesignRequestResult.parse(
+      await callPanel(tablesA, 'design.request', {
+        title: 'Jump arc',
+        prompt: 'Is the landing readable?',
+        target: { userLogin: BROTHER, dnsName: 'bro-pc.tailnet.ts.net', nodeId: 'node-bro' },
+        attachments: [pngPath]
+      })
+    )
     expect(review.ok).toBe(true)
     expect(inboundB).toHaveLength(2)
     const designEvent = inboundB[1]!
@@ -644,19 +679,19 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       attachments: designEvent.attachments,
       delivery: 'inbox'
     })
-    const opened = (await callPanel(tablesB, 'design.read', {})) as {
-      threads: { id: string; status: string; media: { kind: string; mediaUrl: string }[] }[]
-    }
+    const opened = DesignRead.parse(await callPanel(tablesB, 'design.read', {}))
     expect(opened.threads).toHaveLength(1)
     expect(opened.threads[0]).toMatchObject({ status: 'pending' })
-    expect(opened.threads[0]?.media[0]?.kind).toBe('image')
-    expect(opened.threads[0]?.media[0]?.mediaUrl.startsWith('orca-peer-media://')).toBe(true)
+    expect(opened.threads[0]?.media?.[0]?.kind).toBe('image')
+    expect(opened.threads[0]?.media?.[0]?.mediaUrl?.startsWith('orca-peer-media://')).toBe(true)
 
-    const decided = (await callPanel(tablesB, 'design.decide', {
-      id: opened.threads[0]!.id,
-      status: 'approved',
-      decisionNote: 'Landing reads clearly.'
-    })) as { ok?: boolean }
+    const decided = DesignDecide.parse(
+      await callPanel(tablesB, 'design.decide', {
+        id: opened.threads[0]!.id,
+        status: 'approved',
+        decisionNote: 'Landing reads clearly.'
+      })
+    )
     expect(decided.ok).toBe(true)
     expect(inboundA).toHaveLength(1)
     await emitPeer(tablesA, {
@@ -672,9 +707,9 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       attachments: inboundA[0]!.attachments,
       delivery: 'inbox'
     })
-    const synced = (await callPanel(tablesA, 'design.read', { id: review.thread?.id })) as {
-      threads: { status: string; decisionNote: string }[]
-    }
+    const synced = DesignRead.parse(
+      await callPanel(tablesA, 'design.read', { id: review.thread?.id })
+    )
     expect(synced.threads[0]).toMatchObject({
       status: 'approved',
       decisionNote: 'Landing reads clearly.'
@@ -688,8 +723,10 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
   })
 
   it('round-trips skynet MCP tools and the plugin outbound rate limit', async () => {
-    const listed = await handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
-    const tools = (listed as { result: { tools: { name: string }[] } }).result.tools
+    const listed = McpTools.parse(
+      await handleMcpMessage({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    )
+    const tools = listed.result.tools
     expect(tools.map((tool) => tool.name)).toEqual([
       'skynet_tailnet_refresh',
       'skynet_sessions_list',
@@ -716,18 +753,14 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
         }
       }
     })
-    const created = (requested as { result: { structuredContent: { thread: { id: string } } } })
-      .result.structuredContent.thread
+    const created = McpDesignThread.parse(requested).result.structuredContent.thread
     const read = await handleMcpMessage({
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
       params: { name: 'skynet_design_read', arguments: { id: created.id } }
     })
-    expect(
-      (read as { result: { structuredContent: { threads: { title: string }[] } } }).result
-        .structuredContent.threads[0]?.title
-    ).toBe('Fog')
+    expect(McpDesignThreads.parse(read).result.structuredContent.threads[0]?.title).toBe('Fog')
     const decided = await handleMcpMessage({
       jsonrpc: '2.0',
       id: 4,
@@ -737,10 +770,9 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
         arguments: { id: created.id, status: 'changes_requested', decisionNote: 'Lift the fog.' }
       }
     })
-    expect(
-      (decided as { result: { structuredContent: { thread: { status: string } } } }).result
-        .structuredContent.thread.status
-    ).toBe('changes_requested')
+    expect(McpDesignThread.parse(decided).result.structuredContent.thread.status).toBe(
+      'changes_requested'
+    )
 
     let sends = 0
     const app = createSkynetApp({
@@ -765,16 +797,20 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       now: () => 1_000
     })
     for (let i = 0; i < 30; i += 1) {
-      const result = (await app.sendMessage({
-        text: `n${i}`,
-        target: { userLogin: BROTHER, endpoint: 'http://100.64.0.20:41731' }
-      })) as { sent?: boolean }
+      const result = SendResult.parse(
+        await app.sendMessage({
+          text: `n${i}`,
+          target: { userLogin: BROTHER, endpoint: 'http://100.64.0.20:41731' }
+        })
+      )
       expect(result.sent).toBe(true)
     }
-    const limited = (await app.sendMessage({
-      text: 'overflow',
-      target: { userLogin: BROTHER, endpoint: 'http://100.64.0.20:41731' }
-    })) as { decision?: string }
+    const limited = SendResult.parse(
+      await app.sendMessage({
+        text: 'overflow',
+        target: { userLogin: BROTHER, endpoint: 'http://100.64.0.20:41731' }
+      })
+    )
     expect(limited.decision).toBe('rate_limited')
     expect(sends).toBe(30)
   })

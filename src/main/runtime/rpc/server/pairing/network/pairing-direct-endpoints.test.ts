@@ -11,15 +11,17 @@ vi.mock('node:os', async (importOriginal) => {
 })
 
 function iface(address: string, family: 'IPv4' | 'IPv6'): os.NetworkInterfaceInfo {
-  return {
+  const shared = {
     address,
     netmask: family === 'IPv4' ? '255.255.255.0' : 'ffff:ffff:ffff:ffff::',
-    family,
     mac: '00:11:22:33:44:55',
     internal: false,
-    cidr: family === 'IPv4' ? `${address}/24` : `${address}/64`,
-    ...(family === 'IPv6' ? { scopeid: 0 } : {})
-  } as os.NetworkInterfaceInfo
+    cidr: family === 'IPv4' ? `${address}/24` : `${address}/64`
+  }
+  if (family === 'IPv6') {
+    return { ...shared, family, scopeid: 0 }
+  }
+  return { ...shared, family }
 }
 
 describe('createPairingDirectEndpointsReader', () => {

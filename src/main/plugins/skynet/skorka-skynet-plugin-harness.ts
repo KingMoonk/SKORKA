@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { z } from 'zod'
 import type { Server as HttpServer } from 'node:http'
-import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,8 +46,8 @@ export const CAPABILITIES = [
 const tempDirs: string[] = []
 const servers: HttpServer[] = []
 
-export function makeTempDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'orca-skynet-'))
+export async function makeTempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'orca-skynet-'))
   tempDirs.push(dir)
   return dir
 }
@@ -65,7 +65,7 @@ export async function resetSkynetHarness() {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()
     if (dir) {
-      rmSync(dir, { recursive: true, force: true })
+      await rm(dir, { recursive: true, force: true })
     }
   }
 }
@@ -79,7 +79,11 @@ export async function listen(server: HttpServer): Promise<number> {
       resolve()
     })
   })
-  return (server.address() as AddressInfo).port
+  const address = server.address()
+  if (address === null || typeof address === 'string') {
+    throw new Error('skynet test server is not listening on a TCP port')
+  }
+  return address.port
 }
 
 export function memoryBackend(settings: Record<string, PluginJsonValue>) {
@@ -171,6 +175,67 @@ export async function callPanel(tables: PluginWorkerApiTables, name: string, inp
     signal: new AbortController().signal
   })
 }
+
+export const SendResult = z.object({
+  sent: z.boolean().optional(),
+  decision: z.string().optional(),
+  attachmentCount: z.number().optional()
+})
+export const InboxList = z.object({
+  messages: z.array(
+    z.object({
+      fromLogin: z.string().optional(),
+      kind: z.string().optional(),
+      delivery: z.string().optional()
+    })
+  )
+})
+export const TailnetRefresh = z.object({
+  state: z.string(),
+  self: z.object({ dnsName: z.string().optional() }).optional(),
+  peers: z.array(
+    z.object({
+      userLogin: z.string().optional(),
+      isSelfOwner: z.boolean().optional(),
+      online: z.boolean().optional()
+    })
+  )
+})
+export const DesignRequestResult = z.object({
+  ok: z.boolean().optional(),
+  thread: z.object({ id: z.string() }).optional()
+})
+export const DesignRead = z.object({
+  threads: z.array(
+    z.object({
+      id: z.string(),
+      status: z.string(),
+      decisionNote: z.string().optional(),
+      media: z.array(z.object({ kind: z.string(), mediaUrl: z.string() })).optional()
+    })
+  )
+})
+export const DesignDecide = z.object({ ok: z.boolean().optional() })
+export const BundledPluginIndex = z.object({
+  plugins: z.array(z.object({ pluginKey: z.string(), contentHash: z.string() }))
+})
+export const McpTools = z.object({
+  result: z.object({ tools: z.array(z.object({ name: z.string() })) })
+})
+export const McpDesignThread = z.object({
+  result: z.object({
+    structuredContent: z.object({
+      thread: z.object({ id: z.string(), status: z.string().optional() })
+    })
+  })
+})
+export const McpDesignThreads = z.object({
+  result: z.object({
+    structuredContent: z.object({
+      threads: z.array(z.object({ title: z.string().optional() }))
+    })
+  })
+})
 
 export async function emitPeer(tables: PluginWorkerApiTables, payload: unknown) {
   const handlers = tables.events.get('peer.messageReceived')

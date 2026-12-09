@@ -51,13 +51,13 @@ export type PeerMessagingSecurityContext = {
 
 let activeContext: PeerMessagingSecurityContext | null = null
 
-export function createPeerMessagingSecurityContext(options: {
+export async function createPeerMessagingSecurityContext(options: {
   userDataPath: string
   initialPolicy?: Partial<PeerMessagingPolicyConfig>
   requestApproval?: PeerApprovalCallback | null
   now?: () => number
-}): PeerMessagingSecurityContext {
-  const policy = new PeerMessagingPolicyStore({
+}): Promise<PeerMessagingSecurityContext> {
+  const policy = await PeerMessagingPolicyStore.open({
     userDataPath: options.userDataPath,
     initial: options.initialPolicy
   })
@@ -75,6 +75,34 @@ export function createPeerMessagingSecurityContext(options: {
     audit
   })
   return { policy, rateLimiter, audit, toolGate, requestApproval }
+}
+
+let pendingContext: Promise<PeerMessagingSecurityContext> | null = null
+
+/** One in-flight load so startup and the HTTP route share the same policy and audit files. */
+export function ensurePeerMessagingSecurityContext(options: {
+  userDataPath: string
+  initialPolicy?: Partial<PeerMessagingPolicyConfig>
+  requestApproval?: PeerApprovalCallback | null
+  now?: () => number
+}): Promise<PeerMessagingSecurityContext> {
+  if (activeContext) {
+    return Promise.resolve(activeContext)
+  }
+  pendingContext ??= createPeerMessagingSecurityContext(options).then(
+    (created) => {
+      pendingContext = null
+      if (!activeContext) {
+        activeContext = created
+      }
+      return activeContext
+    },
+    (error: unknown) => {
+      pendingContext = null
+      throw error
+    }
+  )
+  return pendingContext
 }
 
 export function setActivePeerMessagingSecurity(context: PeerMessagingSecurityContext | null): void {

@@ -93,10 +93,14 @@ describe('external peer envelope & provenance', () => {
   })
 })
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 describe('PeerMessagingPolicyStore & PeerSlidingWindowRateLimiter', () => {
-  it('enforces allowlist logins, tags, self ownership, and persists remembered peers', () => {
+  it('enforces allowlist logins, tags, self ownership, and persists remembered peers', async () => {
     const dir = makeTempDir()
-    const store = new PeerMessagingPolicyStore({
+    const store = await PeerMessagingPolicyStore.open({
       userDataPath: dir,
       initial: {
         allowedLogins: ['Chris@Example.com'],
@@ -112,10 +116,10 @@ describe('PeerMessagingPolicyStore & PeerSlidingWindowRateLimiter', () => {
     )
     expect(store.isPeerAllowlisted({ userLogin: 'stranger@example.com' })).toBe(false)
 
-    store.rememberPeer('Brother@Example.com')
+    await store.rememberPeer('Brother@Example.com')
     expect(store.isPeerAllowlisted({ userLogin: 'brother@example.com' })).toBe(true)
 
-    const reloaded = new PeerMessagingPolicyStore({ userDataPath: dir, env: {} })
+    const reloaded = await PeerMessagingPolicyStore.open({ userDataPath: dir, env: {} })
     expect(reloaded.isPeerAllowlisted({ userLogin: 'brother@example.com' })).toBe(true)
   })
 
@@ -153,7 +157,7 @@ describe('SessionToolPolicyGate & PeerAuditLog', () => {
   it('blocks unapproved mutating tool calls during an external-person turn and writes audit entries', async () => {
     const dir = makeTempDir()
     const requestApproval = vi.fn().mockResolvedValue({ approved: false })
-    const ctx = createPeerMessagingSecurityContext({
+    const ctx = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
         allowedLogins: ['trusted@example.com'],
@@ -205,7 +209,7 @@ describe('SessionToolPolicyGate & PeerAuditLog', () => {
     expect(approvedRes.allowed).toBe(true)
 
     // In allow_trusted_peers mode, allowlisted peer runs without prompt, unlisted still prompts.
-    ctx.policy.updateConfig({ toolGateMode: 'allow_trusted_peers' })
+    await ctx.policy.updateConfig({ toolGateMode: 'allow_trusted_peers' })
     const trustedRes = await ctx.toolGate.evaluateToolExecution({
       sessionId: 'sess-1',
       toolName: 'bash_exec'
@@ -237,17 +241,23 @@ describe('SessionToolPolicyGate & PeerAuditLog', () => {
     const lines = readFileSync(ctx.audit.filePath, 'utf8')
       .trim()
       .split('\n')
-      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .map((line) => {
+        const parsed: unknown = JSON.parse(line)
+        if (!isRecord(parsed)) {
+          throw new Error('audit line was not an object')
+        }
+        return parsed
+      })
     expect(lines.length).toBeGreaterThanOrEqual(4)
     expect(
       lines.some((entry) => entry.direction === 'tool_gate' && entry.decision === 'denied')
     ).toBe(true)
   })
 
-  it('caps peer-audit.jsonl messagePreview to 160 chars and fails safely without throwing', () => {
+  it('caps peer-audit.jsonl messagePreview to 160 chars and fails safely without throwing', async () => {
     const dir = makeTempDir()
     const audit = new PeerAuditLog(dir)
-    const entry = audit.record({
+    const entry = await audit.record({
       direction: 'outbound',
       peerLogin: 'brother@example.com',
       decision: 'allowed',
@@ -257,7 +267,10 @@ describe('SessionToolPolicyGate & PeerAuditLog', () => {
     expect(entry.messagePreview.length).toBeLessThanOrEqual(PEER_AUDIT_PREVIEW_MAX_CHARS)
     expect(entry.attachmentCount).toBe(1)
 
-    const saved = JSON.parse(readFileSync(audit.filePath, 'utf8').trim()) as Record<string, unknown>
+    const saved: unknown = JSON.parse(readFileSync(audit.filePath, 'utf8').trim())
+    if (!isRecord(saved)) {
+      throw new Error('audit entry was not an object')
+    }
     expect(saved.peerLogin).toBe('brother@example.com')
     expect(saved.attachmentNames).toEqual(['demo.mp4'])
   })

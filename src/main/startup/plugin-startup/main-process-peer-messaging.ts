@@ -1,12 +1,12 @@
 import { app, BrowserWindow, protocol } from 'electron'
 import { PEER_MEDIA_SCHEME } from '../../../shared/plugins/media/peer-media-url'
+import { translateMain } from '../../i18n/main-i18n'
 import { getAgentSessionAttachmentStore } from '../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
 import type { PluginService } from '../../plugins/plugin-service'
 import { subscribeInboundPeerMessages } from '../../plugins/workers/host-api/plugin-host-peer-messaging-service'
 import {
-  createPeerMessagingSecurityContext,
-  getActivePeerMessagingSecurity,
-  setActivePeerMessagingSecurity
+  ensurePeerMessagingSecurityContext,
+  type PeerApprovalRequest
 } from '../../security/peer-messaging'
 
 export function initializeMainProcessPeerMessaging(pluginService: PluginService): void {
@@ -22,40 +22,46 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
     return peerMediaHandler(request)
   })
 
-  if (!getActivePeerMessagingSecurity()) {
-    setActivePeerMessagingSecurity(
-      createPeerMessagingSecurityContext({
-        userDataPath: app.getPath('userData'),
-        requestApproval: async (approvalRequest) => {
-          const { canConfirmInWindow, confirmPluginAction } =
-            await import('../../plugins/consent/plugin-action-confirmation')
-          const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
-          const target =
-            windows.find((w) => w.isFocused() && canConfirmInWindow(w)) ??
-            windows.find(canConfirmInWindow) ??
-            null
-          const result = await confirmPluginAction(target, {
-            message: approvalRequest.summary,
-            detail: [
-              `Peer: ${approvalRequest.peerDisplayName ? `${approvalRequest.peerDisplayName} (${approvalRequest.peerLogin})` : approvalRequest.peerLogin}`,
-              approvalRequest.peerDnsName ? `Node: ${approvalRequest.peerDnsName}` : null,
-              approvalRequest.detail ?? null
-            ]
-              .filter(Boolean)
-              .join('\n'),
-            confirmLabel: 'Allow',
-            ...(approvalRequest.allowRemember
-              ? { checkboxLabel: `Always allow ${approvalRequest.peerLogin}` }
-              : {})
-          })
-          return {
-            approved: result.answer === 'allowed',
-            rememberPeer: result.remember
+  const requestApproval = async (approvalRequest: PeerApprovalRequest) => {
+    const { canConfirmInWindow, confirmPluginAction } =
+      await import('../../plugins/consent/plugin-action-confirmation')
+    const windows = BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed())
+    const target =
+      windows.find((w) => w.isFocused() && canConfirmInWindow(w)) ??
+      windows.find(canConfirmInWindow) ??
+      null
+    const result = await confirmPluginAction(target, {
+      message: approvalRequest.summary,
+      detail: [
+        `Peer: ${approvalRequest.peerDisplayName ? `${approvalRequest.peerDisplayName} (${approvalRequest.peerLogin})` : approvalRequest.peerLogin}`,
+        approvalRequest.peerDnsName ? `Node: ${approvalRequest.peerDnsName}` : null,
+        approvalRequest.detail ?? null
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      confirmLabel: 'Allow',
+      ...(approvalRequest.allowRemember
+        ? {
+            checkboxLabel: translateMain(
+              'peerMessaging.approval.alwaysAllowPeer',
+              'Always allow {{peer}}',
+              { peer: approvalRequest.peerLogin }
+            )
           }
-        }
-      })
-    )
+        : {})
+    })
+    return {
+      approved: result.answer === 'allowed',
+      rememberPeer: result.remember
+    }
   }
+  void ensurePeerMessagingSecurityContext({
+    userDataPath: app.getPath('userData'),
+    requestApproval
+  }).then((security) => {
+    security.requestApproval = requestApproval
+    security.toolGate.setApprovalCallback(requestApproval)
+  })
 
   subscribeInboundPeerMessages((inbound) => {
     pluginService.emitEvent('peer.messageReceived', {

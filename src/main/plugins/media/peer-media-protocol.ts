@@ -2,7 +2,6 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { protocol } from 'electron'
 import { AGENT_SESSION_ATTACHMENT_MAX_BYTES } from '../../../shared/agent-session/agent-session-attachments'
 import {
   peerMailMediaKind,
@@ -11,7 +10,6 @@ import {
 import {
   inferPeerMediaMimeType,
   parsePeerMediaUrl,
-  PEER_MEDIA_SCHEME,
   peerMediaAttachmentUrl
 } from '../../../shared/plugins/media/peer-media-url'
 import { createMediaRangeResponse } from '../../media/media-range-response'
@@ -41,7 +39,7 @@ export async function createCommittedAttachmentMediaResponse(
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response(null, { status: 405 })
   }
-  const checked = readStoreAttachment(storeRootDir, filePath)
+  const checked = await Promise.resolve(readStoreAttachment(storeRootDir, filePath))
   if (checked.kind === 'outside') {
     return new Response(null, { status: 403 })
   }
@@ -89,16 +87,12 @@ export function createPeerMediaRequestHandler(
   }
 }
 
-export function installPeerMediaProtocolHandler(dependencies: PeerMediaProtocolDependencies): void {
-  protocol.handle(PEER_MEDIA_SCHEME, createPeerMediaRequestHandler(dependencies))
-}
-
 /** Validates an already-committed store attachment path and returns its playback URL + metadata. */
-export function resolvePeerMediaAttachment(
+export async function resolvePeerMediaAttachment(
   store: Pick<AgentSessionAttachmentStore, 'rootDir'>,
   filePath: string
-): StagedPeerMedia {
-  const checked = readStoreAttachment(store.rootDir, filePath)
+): Promise<StagedPeerMedia> {
+  const checked = await Promise.resolve(readStoreAttachment(store.rootDir, filePath))
   if (checked.kind === 'outside') {
     throw new Error('attachment path must be inside the attachment store')
   }
@@ -149,5 +143,5 @@ export async function stageLocalFileIntoAttachmentStore(
     })
     await pipeline(reader, writer)
   })
-  return resolvePeerMediaAttachment(store, committedPath)
+  return await resolvePeerMediaAttachment(store, committedPath)
 }

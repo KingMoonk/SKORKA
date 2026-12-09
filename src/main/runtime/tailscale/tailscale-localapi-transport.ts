@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { runProcess } from '@orca/process-host'
 import { request as httpRequest, type RequestOptions } from 'node:http'
 import { win32 as win32Path } from 'node:path'
 
@@ -240,28 +240,22 @@ export function createNodeLocalApiHttpTransport(): TailscaleLocalApiHttpTranspor
 }
 
 export function createNodeTailscaleCliRunner(): TailscaleCliRunner {
-  return (executable, args, options) =>
-    new Promise((resolve, reject) => {
-      // Never use shell interpolation; execFile invokes the Tailscale binary directly.
-      execFile(
-        executable,
-        [...args],
-        {
-          encoding: 'utf8',
-          windowsHide: true,
-          timeout: options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS,
-          maxBuffer: MAX_LOCALAPI_RESPONSE_BYTES,
-          signal: options?.signal
-        },
-        (error, stdout, stderr) => {
-          const out = typeof stdout === 'string' ? stdout : ''
-          const err = typeof stderr === 'string' ? stderr : ''
-          if (error) {
-            reject(Object.assign(error, { stdout: out, stderr: err }))
-            return
-          }
-          resolve({ stdout: out, stderr: err })
-        }
-      )
+  return async (executable, args, options) => {
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS
+    // runProcess invokes the Tailscale binary directly, with no shell interpolation.
+    const result = await runProcess({
+      program: executable,
+      args: [...args],
+      timeoutMs,
+      maxOutputBytes: MAX_LOCALAPI_RESPONSE_BYTES,
+      signal: options?.signal
     })
+    if (result.code === 0 && !result.timedOut && result.signal === null) {
+      return { stdout: result.stdout, stderr: result.stderr }
+    }
+    const message = result.timedOut
+      ? `Tailscale CLI timed out after ${timeoutMs}ms`
+      : result.stderr.trim() || `Tailscale CLI exited with code ${result.code ?? 'null'}`
+    throw Object.assign(new Error(message), { stdout: result.stdout, stderr: result.stderr })
+  }
 }

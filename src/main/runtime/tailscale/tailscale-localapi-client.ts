@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import {
   normalizeTailnetIp,
   type TailnetHealthState
@@ -49,9 +49,21 @@ export function mapTailscaleBackendState(backendState: string | undefined): Tail
   return 'tailnet_down'
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function isExecutableMissingError(error: unknown): boolean {
-  const code = error && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
-  return code === 'ENOENT' || code === 'ENOTDIR'
+  return isRecord(error) && (error.code === 'ENOENT' || error.code === 'ENOTDIR')
+}
+
+async function pathExists(filePath: string): Promise<boolean> {
+  try {
+    await access(filePath)
+    return true
+  } catch {
+    return false
+  }
 }
 
 function isAbsoluteCandidate(candidate: string): boolean {
@@ -59,25 +71,26 @@ function isAbsoluteCandidate(candidate: string): boolean {
 }
 
 function extractCliOutput(error: unknown): { stdout: string; stderr: string; message: string } {
-  if (!error || typeof error !== 'object') {
+  if (!isRecord(error)) {
     return { stdout: '', stderr: '', message: String(error) }
   }
-  const err = error as { stdout?: unknown; stderr?: unknown; message?: unknown }
   return {
-    stdout: typeof err.stdout === 'string' ? err.stdout : '',
-    stderr: typeof err.stderr === 'string' ? err.stderr : '',
-    message: typeof err.message === 'string' ? err.message : ''
+    stdout: typeof error.stdout === 'string' ? error.stdout : '',
+    stderr: typeof error.stderr === 'string' ? error.stderr : '',
+    message: typeof error.message === 'string' ? error.message : ''
   }
 }
 
-function tryParseJson<T>(text: string): T | null {
-  const trimmed = text.trim()
-  if (trimmed.length === 0) {
-    return null
-  }
+function isTailscalePayload<T extends TailscaleRawStatus | TailscaleWhoisResult>(
+  value: unknown
+): value is T {
+  return isRecord(value)
+}
+
+function tryParseJson<T>(text: string, guard: (value: unknown) => value is T): T | null {
   try {
-    const parsed: unknown = JSON.parse(trimmed)
-    return parsed && typeof parsed === 'object' ? (parsed as T) : null
+    const parsed: unknown = JSON.parse(text)
+    return guard(parsed) ? parsed : null
   } catch {
     return null
   }
@@ -103,7 +116,7 @@ export function createTailscaleLocalApiClient(
     : defaultTailscaleCliCandidates(platform, options.env)
   const httpTransport = options.httpTransport ?? createNodeLocalApiHttpTransport()
   const cliRunner = options.cliRunner ?? createNodeTailscaleCliRunner()
-  const fileExists = options.fileExists ?? existsSync
+  const fileExists = options.fileExists ?? pathExists
   const requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
   const cliTimeoutMs = options.cliTimeoutMs ?? DEFAULT_CLI_TIMEOUT_MS
   const now = options.now ?? Date.now
@@ -156,7 +169,7 @@ export function createTailscaleLocalApiClient(
       if (signal?.aborted || disposed) {
         return { ok: false, installed: false, stdout: '', stderr: '', detail: 'aborted' }
       }
-      if (isAbsoluteCandidate(candidate) && !fileExists(candidate)) {
+      if (isAbsoluteCandidate(candidate) && !(await fileExists(candidate))) {
         continue
       }
       try {
@@ -211,14 +224,14 @@ export function createTailscaleLocalApiClient(
       localResult.response.statusCode >= 200 &&
       localResult.response.statusCode < 300
     ) {
-      const parsed = tryParseJson<TailscaleRawStatus>(localResult.response.body)
+      const parsed = tryParseJson(localResult.response.body, isTailscalePayload<TailscaleRawStatus>)
       if (parsed) {
         return snapshotFromRawStatus(parsed, 'localapi')
       }
     }
     const cliResult = await runTailscaleCli(['status', '--json'], callOptions?.signal)
     if (cliResult.ok) {
-      const parsed = tryParseJson<TailscaleRawStatus>(cliResult.stdout)
+      const parsed = tryParseJson(cliResult.stdout, isTailscalePayload<TailscaleRawStatus>)
       return parsed
         ? snapshotFromRawStatus(parsed, 'cli')
         : {
@@ -231,7 +244,7 @@ export function createTailscaleLocalApiClient(
           }
     }
     // Tailscale CLI often exits non-zero when Stopped/LoggedOut while still emitting status JSON.
-    const parsedErrorStatus = tryParseJson<TailscaleRawStatus>(cliResult.stdout)
+    const parsedErrorStatus = tryParseJson(cliResult.stdout, isTailscalePayload<TailscaleRawStatus>)
     if (parsedErrorStatus) {
       return snapshotFromRawStatus(parsedErrorStatus, 'cli')
     }
@@ -274,11 +287,13 @@ export function createTailscaleLocalApiClient(
         return null
       }
       if (localResult.response.statusCode >= 200 && localResult.response.statusCode < 300) {
-        return tryParseJson<TailscaleWhoisResult>(localResult.response.body)
+        return tryParseJson(localResult.response.body, isTailscalePayload<TailscaleWhoisResult>)
       }
     }
     const cliResult = await runTailscaleCli(['whois', '--json', addr], callOptions?.signal)
-    return cliResult.ok ? tryParseJson<TailscaleWhoisResult>(cliResult.stdout) : null
+    return cliResult.ok
+      ? tryParseJson(cliResult.stdout, isTailscalePayload<TailscaleWhoisResult>)
+      : null
   }
 
   return {

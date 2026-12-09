@@ -96,7 +96,7 @@ export class SessionToolPolicyGate {
       userLogin: externalPerson.login
     })
     if (config.toolGateMode === 'allow_trusted_peers' && isTrustedPeer) {
-      this.audit?.record({
+      await this.audit?.record({
         direction: 'tool_gate',
         peerLogin: externalPerson.login,
         peerNode: externalPerson.nodeId,
@@ -110,7 +110,7 @@ export class SessionToolPolicyGate {
     }
 
     if (!this.approvalCallback) {
-      this.audit?.record({
+      await this.audit?.record({
         direction: 'tool_gate',
         peerLogin: externalPerson.login,
         peerNode: externalPerson.nodeId,
@@ -137,9 +137,9 @@ export class SessionToolPolicyGate {
 
     if (decision.approved) {
       if (decision.rememberPeer) {
-        this.policy.rememberPeer(externalPerson.login)
+        await this.policy.rememberPeer(externalPerson.login)
       }
-      this.audit?.record({
+      await this.audit?.record({
         direction: 'tool_gate',
         peerLogin: externalPerson.login,
         peerNode: externalPerson.nodeId,
@@ -152,7 +152,7 @@ export class SessionToolPolicyGate {
       return { allowed: true, reason: 'user-approved', externalPerson }
     }
 
-    this.audit?.record({
+    await this.audit?.record({
       direction: 'tool_gate',
       peerLogin: externalPerson.login,
       peerNode: externalPerson.nodeId,

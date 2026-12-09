@@ -20,6 +20,19 @@ import type { InboundPeerMessageEvent, PeerMessagingHttpOptions } from './peer-m
 
 const MAX_DELIVER_BODY_BYTES = 256 * 1024
 
+function bufferChunk(chunk: unknown): Buffer {
+  if (typeof chunk === 'string') {
+    return Buffer.from(chunk, 'utf8')
+  }
+  if (Buffer.isBuffer(chunk)) {
+    return chunk
+  }
+  if (chunk instanceof Uint8Array) {
+    return Buffer.from(chunk)
+  }
+  throw new Error('peer attachment upload chunk was not bytes')
+}
+
 export async function handlePeerUploadRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -29,7 +42,7 @@ export async function handlePeerUploadRoute(
 ): Promise<void> {
   const limit = options.rateLimiter.consumeAttachments(sender.login, 1)
   if (!limit.allowed) {
-    options.audit.record({
+    await options.audit.record({
       direction: 'inbound',
       peerLogin: sender.login,
       peerNode: sender.nodeId,
@@ -66,7 +79,7 @@ export async function handlePeerUploadRoute(
       let totalBytes = 0
       try {
         for await (const chunk of req) {
-          const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : (chunk as Buffer)
+          const buf = bufferChunk(chunk)
           totalBytes += buf.byteLength
           if (totalBytes > AGENT_SESSION_ATTACHMENT_MAX_BYTES) {
             tooLarge = true
@@ -87,8 +100,8 @@ export async function handlePeerUploadRoute(
         throw error
       }
     })
-    const staged = resolvePeerMediaAttachment(store, committedPath)
-    options.audit.record({
+    const staged = await resolvePeerMediaAttachment(store, committedPath)
+    await options.audit.record({
       direction: 'inbound',
       peerLogin: sender.login,
       peerNode: sender.nodeId,
@@ -114,7 +127,7 @@ export async function handlePeerDeliverRoute(
 ): Promise<void> {
   const limit = options.rateLimiter.consumeMessage(sender.login, 1)
   if (!limit.allowed) {
-    options.audit.record({
+    await options.audit.record({
       direction: 'inbound',
       peerLogin: sender.login,
       peerNode: sender.nodeId,
@@ -163,9 +176,9 @@ export async function handlePeerDeliverRoute(
       return
     }
     for (const attachmentPath of rawAttachments) {
-      const checked = readStoreAttachment(store.rootDir, attachmentPath)
+      const checked = await Promise.resolve(readStoreAttachment(store.rootDir, attachmentPath))
       if (checked.kind !== 'ok') {
-        options.audit.record({
+        await options.audit.record({
           direction: 'inbound',
           peerLogin: sender.login,
           peerNode: sender.nodeId,
@@ -178,7 +191,7 @@ export async function handlePeerDeliverRoute(
         writeJson(res, 400, { ok: false, error: `invalid attachment path (${checked.kind})` })
         return
       }
-      validatedAttachments.push(resolvePeerMediaAttachment(store, attachmentPath))
+      validatedAttachments.push(await resolvePeerMediaAttachment(store, attachmentPath))
     }
   }
 
@@ -204,7 +217,7 @@ export async function handlePeerDeliverRoute(
     ...(sessionDelivery ? { sessionDelivery } : {})
   }
 
-  options.audit.record({
+  await options.audit.record({
     direction: 'inbound',
     peerLogin: sender.login,
     peerNode: sender.nodeId,

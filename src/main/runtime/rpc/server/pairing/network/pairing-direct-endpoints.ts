@@ -96,7 +96,7 @@ async function resolveTailscaleDirectEndpoints(
   if (!readTailscaleEndpoints) {
     return []
   }
-  const rawEndpoints = await readTailscaleEndpoints().catch(() => [] as readonly string[])
+  const rawEndpoints = await readTailscaleEndpoints().catch((): readonly string[] => [])
   const resolved: string[] = []
   for (const raw of rawEndpoints) {
     if (typeof raw !== 'string') {

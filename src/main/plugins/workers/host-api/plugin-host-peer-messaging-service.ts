@@ -124,7 +124,7 @@ export function createDefaultPluginPeerMessagingServices(options?: {
     async requestApproval(request) {
       const decision = await requestApproval(request)
       if (decision.approved && decision.rememberPeer) {
-        getSecurity()?.policy.rememberPeer(request.peerLogin)
+        await getSecurity()?.policy.rememberPeer(request.peerLogin)
       }
       return decision
     },
@@ -142,7 +142,7 @@ export function createDefaultPluginPeerMessagingServices(options?: {
       if (!store) {
         throw new Error('attachment store unavailable')
       }
-      return resolvePeerMediaAttachment(store, filePath)
+      return await resolvePeerMediaAttachment(store, filePath)
     },
 
     sendPeerMessage(input) {

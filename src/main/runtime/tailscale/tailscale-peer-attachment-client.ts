@@ -25,9 +25,9 @@ import {
   normalizeExpectedSha256,
   parseUploadCommitResult,
   parseUploadStartResult
-} from './tailscale-peer-attachment-helpers'
+} from './tailscale-peer-attachment-rpc'
 
-export { createPeerAttachmentCancellationFromAbortSignal } from './tailscale-peer-attachment-helpers'
+export { createPeerAttachmentCancellationFromAbortSignal } from './tailscale-peer-attachment-rpc'
 
 const DEFAULT_RPC_TIMEOUT_MS = 30_000
 const DEFAULT_UPLOAD_SESSION_ID = 'peer-attachment'

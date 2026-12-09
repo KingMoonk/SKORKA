@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFile, mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 export const PEER_AUDIT_PREVIEW_MAX_CHARS = 160
@@ -55,7 +55,7 @@ export class PeerAuditLog {
     this.filePath = peerAuditLogPath(userDataPath)
   }
 
-  record(input: PeerAuditInput): PeerAuditEntry {
+  async record(input: PeerAuditInput): Promise<PeerAuditEntry> {
     const names = (input.attachmentNames ?? []).filter((name) => name.length > 0)
     const entry: PeerAuditEntry = {
       direction: input.direction,
@@ -71,8 +71,8 @@ export class PeerAuditLog {
       messagePreview: formatPeerAuditPreview(input.messagePreview)
     }
     try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      appendFileSync(this.filePath, `${JSON.stringify(entry)}\n`, 'utf8')
+      await mkdir(dirname(this.filePath), { recursive: true })
+      await appendFile(this.filePath, `${JSON.stringify(entry)}\n`, 'utf8')
     } catch {
       // Never throw fatally on transient audit log failures.
     }

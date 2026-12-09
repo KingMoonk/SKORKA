@@ -38,7 +38,10 @@ export function createTailnetPausedError(status: RemoteTransportStatus): RemoteR
         'Tailscale is not installed or unavailable on this machine. Install Tailscale to connect remote peers; local sessions remain available.',
         details
       )
-    default:
+    case 'disabled':
+    case 'connected':
+    case 'reconnecting':
+    case 'peer_unreachable':
       return new RemoteRuntimeClientError(
         'tailnet_disabled',
         'Tailscale transport is disabled; local sessions remain available.',

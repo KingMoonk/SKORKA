@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 export type PeerInboundMode = 'allowlist_auto' | 'approve_unlisted' | 'block_unlisted'
@@ -81,9 +81,10 @@ export class PeerMessagingPolicyStore {
     userDataPath?: string
     initial?: Partial<PeerMessagingPolicyConfig>
     env?: NodeJS.ProcessEnv
+    disk?: Partial<PeerMessagingPolicyConfig>
   }) {
     this.filePath = options?.userDataPath ? peerMessagingPolicyPath(options.userDataPath) : null
-    const fromDisk = this.filePath ? readPolicyFile(this.filePath) : {}
+    const fromDisk = options?.disk ?? {}
     const fromEnv = readPolicyEnv(options?.env ?? process.env)
     const merged: PeerMessagingPolicyConfig = {
       ...DEFAULT_PEER_MESSAGING_POLICY,
@@ -110,11 +111,23 @@ export class PeerMessagingPolicyStore {
     this.config = merged
   }
 
+  static async open(options?: {
+    userDataPath?: string
+    initial?: Partial<PeerMessagingPolicyConfig>
+    env?: NodeJS.ProcessEnv
+  }): Promise<PeerMessagingPolicyStore> {
+    const filePath = options?.userDataPath ? peerMessagingPolicyPath(options.userDataPath) : null
+    const disk = filePath ? await readPolicyFile(filePath) : {}
+    return new PeerMessagingPolicyStore({ ...options, disk })
+  }
+
   getConfig(): Readonly<PeerMessagingPolicyConfig> {
     return this.config
   }
 
-  updateConfig(patch: Partial<PeerMessagingPolicyConfig>): PeerMessagingPolicyConfig {
+  async updateConfig(
+    patch: Partial<PeerMessagingPolicyConfig>
+  ): Promise<PeerMessagingPolicyConfig> {
     this.config = {
       ...this.config,
       ...patch,
@@ -125,7 +138,7 @@ export class PeerMessagingPolicyStore {
         ? { allowedTags: uniqueNormalized(patch.allowedTags, normalizeTag) }
         : {})
     }
-    this.persistBestEffort()
+    await this.persistBestEffort()
     return this.config
   }
 
@@ -149,7 +162,7 @@ export class PeerMessagingPolicyStore {
     return false
   }
 
-  rememberPeer(login: string): void {
+  async rememberPeer(login: string): Promise<void> {
     const normalized = normalizeLogin(login)
     if (!normalized || this.config.allowedLogins.includes(normalized)) {
       return
@@ -158,15 +171,15 @@ export class PeerMessagingPolicyStore {
       ...this.config,
       allowedLogins: [...this.config.allowedLogins, normalized]
     }
-    this.persistBestEffort()
+    await this.persistBestEffort()
   }
 
-  private persistBestEffort(): void {
+  private async persistBestEffort(): Promise<void> {
     if (!this.filePath) {
       return
     }
     try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
+      await mkdir(dirname(this.filePath), { recursive: true })
       const serializable = {
         allowedLogins: this.config.allowedLogins,
         allowedTags: this.config.allowedTags,
@@ -176,7 +189,7 @@ export class PeerMessagingPolicyStore {
         maxMessagesPerMinute: this.config.maxMessagesPerMinute,
         maxAttachmentsPerMinute: this.config.maxAttachmentsPerMinute
       }
-      writeFileSync(this.filePath, `${JSON.stringify(serializable, null, 2)}\n`, 'utf8')
+      await writeFile(this.filePath, `${JSON.stringify(serializable, null, 2)}\n`, 'utf8')
     } catch {
       // Never crash the runtime if persisting the policy file fails transiently.
     }
@@ -196,12 +209,21 @@ function uniqueNormalized(values: readonly string[], normalize: (s: string) => s
   return out
 }
 
-function readPolicyFile(filePath: string): Partial<PeerMessagingPolicyConfig> {
-  if (!existsSync(filePath)) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+async function readPolicyFile(filePath: string): Promise<Partial<PeerMessagingPolicyConfig>> {
+  try {
+    await access(filePath)
+  } catch {
     return {}
   }
   try {
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
+    const parsed: unknown = JSON.parse(await readFile(filePath, 'utf8'))
+    if (!isRecord(parsed)) {
+      return {}
+    }
     return {
       ...(Array.isArray(parsed.allowedLogins)
         ? { allowedLogins: parsed.allowedLogins.filter((v): v is string => typeof v === 'string') }

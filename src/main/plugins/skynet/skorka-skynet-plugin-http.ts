@@ -5,6 +5,18 @@ import { setActiveTailscaleTransport } from '../../runtime/tailscale/active-tail
 import type { TailscaleTransportProvider } from '../../runtime/tailscale/tailscale-transport-provider'
 import { BROTHER, BROTHER_IP, CHRIS, CHRIS_IP } from './skorka-skynet-plugin-harness'
 
+function isIncomingMessage(value: object): value is IncomingMessage {
+  return 'method' in value && 'url' in value && 'headers' in value && 'socket' in value
+}
+
+function isServerResponse(value: object): value is ServerResponse {
+  return 'writeHead' in value && 'write' in value && 'end' in value
+}
+
+function isTailscaleTransport(value: object): value is TailscaleTransportProvider {
+  return 'getStatus' in value && 'discoverPeers' in value
+}
+
 export async function invokeHandler(
   handler: PeerMessagingHttpRouteHandler,
   input: {
@@ -18,16 +30,22 @@ export async function invokeHandler(
   const chunks = input.body
     ? [Buffer.isBuffer(input.body) ? input.body : Buffer.from(input.body)]
     : []
-  const req = Readable.from(chunks) as unknown as IncomingMessage
-  req.method = input.method
-  req.url = input.url
-  req.headers = Object.fromEntries(
-    Object.entries(input.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value])
-  )
-  ;(req as unknown as { socket: { remoteAddress: string; remotePort: number } }).socket = {
-    remoteAddress: input.remoteAddress,
-    remotePort: 51234
+  const reqStream = Readable.from(chunks)
+  Object.assign(reqStream, {
+    method: input.method,
+    url: input.url,
+    headers: Object.fromEntries(
+      Object.entries(input.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value])
+    ),
+    socket: {
+      remoteAddress: input.remoteAddress,
+      remotePort: 51234
+    }
+  })
+  if (!isIncomingMessage(reqStream)) {
+    throw new Error('synthetic peer request is missing HTTP fields')
   }
+  const req = reqStream
   let status = 200
   const responseHeaders: Record<string, string> = {}
   const out: Buffer[] = []
@@ -63,7 +81,10 @@ export async function invokeHandler(
     once() {
       return this
     }
-  } as unknown as ServerResponse
+  }
+  if (!isServerResponse(res)) {
+    throw new Error('synthetic peer response is missing HTTP fields')
+  }
   await handler(req, res)
   return { status, headers: responseHeaders, body: Buffer.concat(out) }
 }
@@ -149,7 +170,7 @@ export function whois(addr: string) {
 }
 
 export function installTailnet() {
-  setActiveTailscaleTransport({
+  const transport = {
     getStatus: async () => ({
       state: 'connected',
       mode: 'full',
@@ -183,5 +204,9 @@ export function installTailnet() {
         online: false
       }
     ]
-  } as unknown as TailscaleTransportProvider)
+  }
+  if (!isTailscaleTransport(transport)) {
+    throw new Error('tailnet transport stub is incomplete')
+  }
+  setActiveTailscaleTransport(transport)
 }

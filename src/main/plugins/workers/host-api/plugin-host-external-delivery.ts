@@ -99,9 +99,9 @@ export async function deliverExternalToStructuredSession(
       return { delivered: false, delivery: 'refused', reason: 'attachment store unavailable' }
     }
     for (const filePath of attachmentPaths) {
-      const checked = readStoreAttachment(store.rootDir, filePath)
+      const checked = await Promise.resolve(readStoreAttachment(store.rootDir, filePath))
       if (checked.kind !== 'ok') {
-        security?.audit.record({
+        await security?.audit.record({
           direction: 'inbound',
           peerLogin: input.sender.login,
           peerNode: input.sender.nodeId,
@@ -190,7 +190,7 @@ export async function deliverExternalToStructuredSession(
 
   if (steerOutcome.kind === 'sent' || steerOutcome.kind === 'queued') {
     const delivery = steerOutcome.kind === 'sent' ? 'steered' : 'queued'
-    security?.audit.record({ ...auditMeta, decision: delivery })
+    await security?.audit.record({ ...auditMeta, decision: delivery })
     return { delivered: true, delivery, clientMessageId: steerOutcome.clientMessageId }
   }
 
@@ -213,11 +213,11 @@ export async function deliverExternalToStructuredSession(
 
   if (queueOutcome.kind === 'queued' || queueOutcome.kind === 'sent') {
     const delivery = queueOutcome.kind === 'queued' ? 'queued' : 'steered'
-    security?.audit.record({ ...auditMeta, decision: delivery })
+    await security?.audit.record({ ...auditMeta, decision: delivery })
     return { delivered: true, delivery, clientMessageId: queueOutcome.clientMessageId }
   }
 
-  security?.audit.record({
+  await security?.audit.record({
     ...auditMeta,
     decision: 'refused',
     reason: queueOutcome.refusal.message

@@ -78,7 +78,7 @@ export type TailscaleLocalApiClientOptions = {
   cliCandidates?: readonly string[]
   httpTransport?: TailscaleLocalApiHttpTransport
   cliRunner?: TailscaleCliRunner
-  fileExists?: (filePath: string) => boolean
+  fileExists?: (filePath: string) => boolean | Promise<boolean>
   requestTimeoutMs?: number
   cliTimeoutMs?: number
   now?: () => number

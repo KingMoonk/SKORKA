@@ -18,6 +18,13 @@ function sha256Hex(bytes: Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
+function rpcParams(params: unknown): Record<string, unknown> {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return {}
+  }
+  return Object.fromEntries(Object.entries(params))
+}
+
 describe('tailscale-peer-attachment-client', () => {
   it('uploads chunked AsyncIterable data, tracks progress, computes SHA-256, and downloads in snapshot-pinned ranges', async () => {
     const uploads = new Map<string, { name: string; chunks: Buffer[] }>()
@@ -26,7 +33,7 @@ describe('tailscale-peer-attachment-client', () => {
 
     const call: PeerAttachmentRpcCaller = vi.fn(async (_peer, method, params) => {
       methodsCalled.push(method)
-      const record = params as Record<string, unknown>
+      const record = rpcParams(params)
       switch (method) {
         case 'agentSessionAttachment.uploadStart': {
           const uploadId = 'upload-1'
@@ -154,7 +161,7 @@ describe('tailscale-peer-attachment-client', () => {
     const abortController = new AbortController()
 
     const call: PeerAttachmentRpcCaller = vi.fn(async (_peer, method, params) => {
-      const record = params as Record<string, unknown>
+      const record = rpcParams(params)
       if (method === 'agentSessionAttachment.uploadStart') {
         return { uploadId: `up-${abortedUploads.length + 1}` }
       }

@@ -14,6 +14,31 @@ import { stageLocalFileIntoAttachmentStore } from '../../media/peer-media-protoc
 
 const DEFAULT_PEER_MESSAGING_PORT = 41731
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function bufferChunk(chunk: unknown): Buffer {
+  if (typeof chunk === 'string') {
+    return Buffer.from(chunk)
+  }
+  if (Buffer.isBuffer(chunk)) {
+    return chunk
+  }
+  if (chunk instanceof Uint8Array) {
+    return Buffer.from(chunk)
+  }
+  throw new Error('peer attachment upload chunk was not bytes')
+}
+
+function readJsonString(value: unknown, key: string): string | undefined {
+  if (!isRecord(value)) {
+    return undefined
+  }
+  const field = value[key]
+  return typeof field === 'string' && field.length > 0 ? field : undefined
+}
+
 export type PeerSendTarget = {
   nodeId?: string
   dnsName?: string
@@ -116,7 +141,7 @@ export async function sendPeerMessageOverTailnet(
         allowRemember: true
       })
       if (!approval.approved) {
-        security.audit.record({
+        await security.audit.record({
           ...auditBase,
           decision: 'denied',
           reason: 'outbound-approval-denied',
@@ -131,7 +156,7 @@ export async function sendPeerMessageOverTailnet(
       }
       decision = 'approved'
       if (approval.rememberPeer) {
-        security.policy.rememberPeer(peerLogin)
+        await security.policy.rememberPeer(peerLogin)
       }
     }
   }
@@ -149,7 +174,7 @@ export async function sendPeerMessageOverTailnet(
       let filePath = sourcePath
       let fileName = basename(sourcePath)
       if (store) {
-        const existing = readStoreAttachment(store.rootDir, sourcePath)
+        const existing = await Promise.resolve(readStoreAttachment(store.rootDir, sourcePath))
         if (existing.kind === 'ok') {
           fileName = existing.name
         } else {
@@ -160,7 +185,7 @@ export async function sendPeerMessageOverTailnet(
       }
       const chunks: Buffer[] = []
       for await (const chunk of createReadStream(filePath)) {
-        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer))
+        chunks.push(bufferChunk(chunk))
       }
       const uploadRes = await deps.fetchFn(`${baseUrl}/peer-messaging/upload`, {
         method: 'POST',
@@ -172,7 +197,7 @@ export async function sendPeerMessageOverTailnet(
         body: Buffer.concat(chunks)
       })
       if (uploadRes.status === 429) {
-        security?.audit.record({
+        await security?.audit.record({
           ...auditBase,
           decision: 'rate_limited',
           reason: 'remote-upload-rate-limited',
@@ -188,11 +213,11 @@ export async function sendPeerMessageOverTailnet(
       if (!uploadRes.ok) {
         throw new Error(`peer attachment upload failed with status ${uploadRes.status}`)
       }
-      const uploaded = (await uploadRes.json()) as { path?: string }
-      if (!uploaded.path) {
+      const uploadedPath = readJsonString(await uploadRes.json(), 'path')
+      if (!uploadedPath) {
         throw new Error('peer attachment upload response missing path')
       }
-      remoteAttachmentPaths.push(uploaded.path)
+      remoteAttachmentPaths.push(uploadedPath)
     }
   }
 
@@ -210,7 +235,7 @@ export async function sendPeerMessageOverTailnet(
   })
 
   if (deliverRes.status === 429) {
-    security?.audit.record({
+    await security?.audit.record({
       ...auditBase,
       decision: 'rate_limited',
       reason: 'remote-deliver-rate-limited',
@@ -226,7 +251,7 @@ export async function sendPeerMessageOverTailnet(
 
   if (!deliverRes.ok) {
     const errBody = await deliverRes.text().catch(() => '')
-    security?.audit.record({
+    await security?.audit.record({
       ...auditBase,
       decision: 'denied',
       reason: `remote-status-${deliverRes.status}`,
@@ -240,18 +265,20 @@ export async function sendPeerMessageOverTailnet(
     }
   }
 
-  const deliveredBody = (await deliverRes.json()) as { delivery?: string; messageId?: string }
-  security?.audit.record({
+  const deliveredBody: unknown = await deliverRes.json()
+  const remoteDelivery = readJsonString(deliveredBody, 'delivery')
+  const deliveredMessageId = readJsonString(deliveredBody, 'messageId')
+  await security?.audit.record({
     ...auditBase,
     decision,
-    reason: deliveredBody.delivery,
+    reason: remoteDelivery,
     attachmentCount: remoteAttachmentPaths.length
   })
   return {
     sent: true,
     decision,
-    remoteDelivery: deliveredBody.delivery,
-    messageId: deliveredBody.messageId ?? messageId,
+    remoteDelivery,
+    messageId: deliveredMessageId ?? messageId,
     attachmentCount: remoteAttachmentPaths.length
   }
 }

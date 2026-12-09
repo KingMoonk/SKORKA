@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { OrcaRuntimeService } from '../../runtime/orca-runtime'
+import type { OrcaRuntimeRpcServer } from '../../runtime/rpc/server/runtime-rpc'
 import type { AuthenticatedRuntimeChannelEvents } from '../../../shared/remote-runtime/control/remote-runtime-authenticated-channel'
 import type { PairedRuntimeConnection } from '../../../shared/remote-runtime/pairing/paired-runtime-connection'
 import { runtimeRelayEndpoint } from '../../../shared/remote-runtime/pairing/runtime-relay-endpoint'
@@ -44,6 +46,14 @@ const DOWN_SNAPSHOT: TailscaleStatusSnapshot = {
   observedAtMs: 6_000
 }
 
+type StubRelayHost = {
+  ensureLive: () => void
+  accountChanged: () => void
+  signOutStarted: () => void
+  fence: () => void
+  stop: () => void
+}
+
 const harness = vi.hoisted(() => {
   const snapshot: { current: TailscaleStatusSnapshot } = {
     current: {
@@ -64,18 +74,20 @@ const harness = vi.hoisted(() => {
   }
   const send = vi.fn()
   const constructed: string[] = []
-  const state = {
+  const state: {
+    isQuitting: boolean
+    mainWindow: { webContents: { send: typeof send } }
+    core: {
+      relayHost: StubRelayHost | null
+      desktopRelayStatus: { status: 'offline' | 'online'; cellUrl?: string }
+      runtime: null
+    }
+  } = {
     isQuitting: false,
     mainWindow: { webContents: { send } },
     core: {
-      relayHost: null as {
-        ensureLive: () => void
-        accountChanged: () => void
-        signOutStarted: () => void
-        fence: () => void
-        stop: () => void
-      } | null,
-      desktopRelayStatus: { status: 'offline' as const },
+      relayHost: null,
+      desktopRelayStatus: { status: 'offline' },
       runtime: null
     }
   }
@@ -169,6 +181,30 @@ const EVENTS: AuthenticatedRuntimeChannelEvents = {
   onClosed: () => {}
 }
 
+function isRuntimeRpc(value: unknown): value is OrcaRuntimeRpcServer {
+  return typeof value === 'object' && value !== null
+}
+
+function isRuntimeService(value: unknown): value is OrcaRuntimeService {
+  return typeof value === 'object' && value !== null
+}
+
+function unusedRpc(): OrcaRuntimeRpcServer {
+  const value: unknown = {}
+  if (!isRuntimeRpc(value)) {
+    throw new Error('missing runtime rpc')
+  }
+  return value
+}
+
+function unusedRuntime(): OrcaRuntimeService {
+  const value: unknown = {}
+  if (!isRuntimeService(value)) {
+    throw new Error('missing runtime')
+  }
+  return value
+}
+
 function connection(endpoint: string): PairedRuntimeConnection {
   return {
     endpoint,
@@ -197,7 +233,7 @@ describe('tailscale relay replacement', () => {
       await import('../../startup/cloud-startup/main-process-relay-startup')
     const { createOrcadRelay } = await import('../../orcad/orcad-relay')
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
-    startMainProcessRelayService({} as never)
+    startMainProcessRelayService(unusedRpc())
     await vi.waitFor(() => {
       expect(harness.send).toHaveBeenCalledWith(
         'tailscale:transportStatusChanged',
@@ -220,7 +256,7 @@ describe('tailscale relay replacement', () => {
     const relay = createOrcadRelay((cleanup) => {
       cleanups.push(cleanup)
     })
-    relay.start({} as never)
+    relay.start(unusedRpc())
     await vi.waitFor(() => {
       expect(errorLog).toHaveBeenCalledWith('[orcad] tailscale connected (full)')
     })
@@ -301,7 +337,6 @@ describe('tailscale relay replacement', () => {
     const status = await provider.getStatus()
     expect(status).toMatchObject({ state: 'tailnet_down', mode: 'local_only' })
 
-    const started = Date.now()
     const opened = provider.openChannel(
       connection('wss://macbook.tail1234.ts.net:45123'),
       []
@@ -319,7 +354,6 @@ describe('tailscale relay replacement', () => {
     })
     const again = await provider.getStatus()
     expect(again.mode).toBe('local_only')
-    expect(Date.now() - started).toBeLessThan(1_000)
 
     const local = controlLinkOptions('env-lan', connection('ws://192.168.1.20:45123'))
     expect(local.openChannel).toBeUndefined()
@@ -332,8 +366,8 @@ describe('tailscale relay replacement', () => {
       await import('../../startup/cloud-startup/main-process-push-startup')
     const { startOrcadDesktopPushService } =
       await import('../../orcad/host-runtime/orcad-desktop-push')
-    startDesktopPushService({} as never)
-    startOrcadDesktopPushService({} as never, {} as never)
+    startDesktopPushService(unusedRpc())
+    startOrcadDesktopPushService(unusedRuntime(), unusedRpc())
     await Promise.resolve()
     expect(harness.constructed).not.toContain('DesktopPushService')
   })

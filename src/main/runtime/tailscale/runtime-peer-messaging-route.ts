@@ -4,9 +4,9 @@ import {
   publishInboundPeerMessage
 } from '../../plugins/workers/host-api/plugin-host-peer-messaging-service'
 import {
-  createPeerMessagingSecurityContext,
+  ensurePeerMessagingSecurityContext,
   getActivePeerMessagingSecurity,
-  setActivePeerMessagingSecurity
+  type PeerApprovalRequest
 } from '../../security/peer-messaging'
 import {
   createPeerMessagingHttpHandler,
@@ -17,17 +17,24 @@ import {
 export function createRuntimePeerMessagingRouteHandler(
   userDataPath: string
 ): PeerMessagingHttpRouteHandler {
-  let peerSecurity = getActivePeerMessagingSecurity()
-  if (!peerSecurity) {
-    peerSecurity = createPeerMessagingSecurityContext({ userDataPath })
-    setActivePeerMessagingSecurity(peerSecurity)
+  let handlerPromise: Promise<PeerMessagingHttpRouteHandler> | null = null
+  return async (req, res) => {
+    handlerPromise ??= createHandler(userDataPath)
+    return (await handlerPromise)(req, res)
   }
+}
+
+async function createHandler(userDataPath: string): Promise<PeerMessagingHttpRouteHandler> {
+  const peerSecurity = await ensurePeerMessagingSecurityContext({ userDataPath })
+  const requestApproval = (request: PeerApprovalRequest) =>
+    getActivePeerMessagingSecurity()?.requestApproval?.(request) ??
+    Promise.resolve({ approved: false })
   return createPeerMessagingHttpHandler({
     getAttachmentStore: getAgentSessionAttachmentStore,
     policy: peerSecurity.policy,
     rateLimiter: peerSecurity.rateLimiter,
     audit: peerSecurity.audit,
-    requestApproval: peerSecurity.requestApproval,
+    requestApproval,
     deliverToSession: (input) =>
       deliverExternalToStructuredSession(
         {
@@ -43,7 +50,7 @@ export function createRuntimePeerMessagingRouteHandler(
           verifiedBy: input.sender.verifiedBy,
           operationId: input.operationId
         },
-        { security: peerSecurity }
+        { security: getActivePeerMessagingSecurity() ?? peerSecurity }
       ),
     onMessageReceived: (event) => {
       publishInboundPeerMessage(event)
