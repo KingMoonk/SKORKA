@@ -1,10 +1,11 @@
 import { yieldToEventLoop } from '../../../../shared/concurrency/event-loop-yield'
+import { documentInputPending } from '../../../../shared/native-chat/transcript/row-content/native-chat-reveal-scheduler'
 
 /** Runs for at most `budgetMs`; true once its work is finished. */
 export type SyntaxHighlightJob = (budgetMs: number) => boolean
 
 // Tokenizing runs on the renderer thread, so every block together gets one slice shorter than a frame.
-const SLICE_BUDGET_MS = 6
+const SLICE_BUDGET_MS = 4
 
 const jobs = new Set<SyntaxHighlightJob>()
 let running = false
@@ -17,6 +18,10 @@ async function runJobs(): Promise<void> {
       const deadline = performance.now() + SLICE_BUDGET_MS
       // A snapshot, so a job sent to the back waits for the next slice.
       for (const job of Array.from(jobs)) {
+        // A keystroke already waiting goes first; this slice retries after the next yield.
+        if (documentInputPending()) {
+          break
+        }
         const remaining = deadline - performance.now()
         if (remaining <= 0) {
           break

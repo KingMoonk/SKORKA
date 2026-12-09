@@ -18,7 +18,9 @@ import { BoundedMap } from '../../../../shared/collections/bounded-map'
 // Each token is a DOM node, so only the start of a very long block is colored.
 const MAX_HIGHLIGHTED_CODE_LENGTH = 50_000
 // Tokenizing runs on the renderer thread, so it is spent in slices shorter than a frame.
-const RENDER_BUDGET_MS = 4
+const RENDER_BUDGET_MS = 2
+// Longer fences skip the synchronous slice and color on the shared scheduler.
+const SYNC_HIGHLIGHT_LIMIT = 4096
 const MAX_FINISHED_BYTES = 8 * 1024 * 1024
 const MAX_FINISHED_ENTRIES = 256
 // Rough retained size of one token object beyond its text.
@@ -61,6 +63,22 @@ function finishedKey(theme: SyntaxColorScheme, language: string, source: string)
   return `${theme}\n${language}\n${source}`
 }
 
+// Why: remember a fully colored block while it is mounted, and skip partial streams that would fill the cache.
+function rememberFinished(
+  theme: SyntaxColorScheme,
+  language: string,
+  source: string,
+  progress: SyntaxProgress | null
+): void {
+  if (!progress || progress.degraded || progress.highlightedLength < source.length) {
+    return
+  }
+  const key = finishedKey(theme, language, source)
+  if (finished.get(key) !== progress) {
+    finished.set(key, progress)
+  }
+}
+
 /** Tokens cover the highlighted prefix; code.slice(highlightedLength) stays plain until later renders. */
 export function useHighlightedSyntax(code: string, language: string): SyntaxProgress | null {
   const theme = useSyntaxColorScheme()
@@ -90,17 +108,23 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
     [highlighter, theme]
   )
   // Short blocks finish here and paint in color at once; longer ones continue below.
-  const started = useMemo(
-    () =>
-      finished.get(finishedKey(theme, language, source)) ??
-      (tokenize ? tokenize(source, remainingRenderBudgetMs()) : null),
-    [theme, language, source, tokenize]
-  )
+  const started = useMemo(() => {
+    const cached = finished.get(finishedKey(theme, language, source))
+    if (cached) {
+      return cached
+    }
+    if (!tokenize) {
+      return null
+    }
+    const budgetMs = source.length > SYNC_HIGHLIGHT_LIMIT ? 0 : remainingRenderBudgetMs()
+    return tokenize(source, budgetMs)
+  }, [theme, language, source, tokenize])
   const [continued, setContinued] = useState<{
     after: SyntaxProgress
     progress: SyntaxProgress
   } | null>(null)
   const progress = continued?.after === started ? continued.progress : started
+  rememberFinished(theme, language, source, progress)
 
   useEffect(() => {
     if (!tokenize || !started || started.highlightedLength >= source.length) {
@@ -117,18 +141,10 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
   useEffect(() => {
     latest.current = { theme, language, source, progress }
   })
-  // Why: remembered on unmount, not on every streamed chunk, which would fill the cache with prefixes.
   useEffect(
     () => () => {
       const last = latest.current
-      // A degraded block may only have lost its grammar mid-stream, so it is colored afresh next time.
-      if (
-        last.progress &&
-        !last.progress.degraded &&
-        last.progress.highlightedLength >= last.source.length
-      ) {
-        finished.set(finishedKey(last.theme, last.language, last.source), last.progress)
-      }
+      rememberFinished(last.theme, last.language, last.source, last.progress)
     },
     []
   )

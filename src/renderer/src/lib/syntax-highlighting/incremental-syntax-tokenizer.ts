@@ -19,6 +19,8 @@ export type SyntaxProgress = {
 // A batch cannot be interrupted, so it stays near a millisecond of dense code.
 const BATCH_LENGTH = 250
 const BATCH_LINES = 10
+// Edges stand in for the colored prefix so a resume does not copy that prefix.
+const COMPLETED_EDGE_CHARS = 64
 
 // Copy line runs without final separators; substring tokens from streaming blocks would retain every prior parent document.
 function detachedLines(text: string): string {
@@ -30,26 +32,54 @@ export function createIncrementalSyntaxTokenizer(
   highlight: SyntaxHighlighter,
   theme: SyntaxColorScheme
 ): (code: string, budgetMs: number) => SyntaxProgress {
-  let completed = ''
+  let completedLength = 0
+  let completedPrefix = ''
+  let completedTail = ''
   let state: SyntaxHighlightState | undefined
-  let lines: SyntaxLine[] = []
+  const completedLines: SyntaxLine[] = []
   let degraded = false
 
+  const reset = (): void => {
+    completedLength = 0
+    completedPrefix = ''
+    completedTail = ''
+    state = undefined
+    completedLines.length = 0
+    degraded = false
+  }
+
+  const noteCompleted = (code: string, end: number): void => {
+    completedLength = end
+    const edge = Math.min(COMPLETED_EDGE_CHARS, end)
+    completedPrefix = code.slice(0, edge)
+    completedTail = code.slice(end - edge, end)
+  }
+
+  const completedMatches = (code: string): boolean => {
+    if (code.length < completedLength) {
+      return false
+    }
+    if (completedLength === 0) {
+      return true
+    }
+    return (
+      code.startsWith(completedPrefix) &&
+      code.startsWith(completedTail, completedLength - completedTail.length)
+    )
+  }
+
   return (code, budgetMs) => {
-    if (!code.startsWith(completed)) {
-      completed = ''
-      state = undefined
-      lines = []
-      degraded = false
+    if (!completedMatches(code)) {
+      reset()
     }
     const deadline = performance.now() + budgetMs
     // Why: markdown ends a fence still being written with a newline, so the last line can grow.
     const lastBreak = code.lastIndexOf('\n', code.length - 2) + 1
-    while (completed.length < lastBreak) {
+    while (completedLength < lastBreak) {
       if (performance.now() >= deadline) {
-        return { lines, highlightedLength: completed.length, degraded }
+        return { lines: completedLines.slice(), highlightedLength: completedLength, degraded }
       }
-      const from = completed.length
+      const from = completedLength
       let end = from
       for (let count = 0; count < BATCH_LINES && end < lastBreak; count += 1) {
         const next = code.indexOf('\n', end) + 1
@@ -69,23 +99,26 @@ export function createIncrementalSyntaxTokenizer(
         start = lineEnd + ending.length
         return line
       })
-      lines = [...lines, ...batch]
-      completed = code.slice(0, end)
+      completedLines.push(...batch)
+      noteCompleted(code, end)
     }
-    const last = code.slice(completed.length)
+    const last = code.slice(completedLength)
     if (!last) {
-      return { lines, highlightedLength: code.length, degraded }
+      return { lines: completedLines.slice(), highlightedLength: code.length, degraded }
     }
     if (performance.now() >= deadline) {
-      return { lines, highlightedLength: completed.length, degraded }
+      return { lines: completedLines.slice(), highlightedLength: completedLength, degraded }
     }
     const text = detachedLines(last)
     const partial = highlight(text, theme, state)
+    const lines = completedLines.slice()
+    lines.push({
+      start: completedLength,
+      tokens: partial.lines[0] ?? [],
+      ending: last.slice(text.length)
+    })
     return {
-      lines: [
-        ...lines,
-        { start: completed.length, tokens: partial.lines[0] ?? [], ending: last.slice(text.length) }
-      ],
+      lines,
       highlightedLength: code.length,
       degraded: degraded || partial.outcome !== 'ok'
     }
