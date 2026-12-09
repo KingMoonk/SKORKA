@@ -244,6 +244,16 @@ describe('worker-mail silent-drop delivery guarantees', () => {
     checkBad({ interrupt: true }, 'cannot be combined with --interrupt.')
     checkBad({ to: 'run:run_1' }, 'requires --to dispatch:<id>.')
     checkBad({ type: 'worker_done', body: 'done' }, 'cannot be used with --type worker_done.')
+    expect(() =>
+      parse({ to: 'dispatch:ctx_1', subject: 'x', delivery: 'steer', interrupt: true })
+    ).toThrow('--delivery steer cannot be combined with --interrupt.')
+    expect(() =>
+      parse({ to: 'dispatch:ctx_1', subject: 'x', delivery: 'queue', interrupt: true })
+    ).toThrow('--delivery queue cannot be combined with --interrupt.')
+    expect(
+      parse({ to: 'dispatch:ctx_1', subject: 'x', body: 'hi', delivery: 'steer' })
+    ).toMatchObject({ delivery: 'steer' })
+    expect(parse({ to: 'dispatch:ctx_1', subject: 'x', body: 'hi' })).not.toHaveProperty('delivery')
   })
   it('Gaps 2 & 4: bounces unread queued mail once on stop, unexpected exit, or failed start without duplicating', () => {
     const s = harness.setup()

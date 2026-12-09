@@ -19,6 +19,7 @@ import {
 import { readJournalDomainQueuePauseContext } from './journal-domain-queue-pauses'
 import { queuePauseHoldingInContext } from './queued-messages/queued-message-pause'
 import { assertQueuedCardConsumable } from './queued-messages/journal-queue-mail-eligibility'
+import { queuedCardJoinsRunningTurn } from './queued-card-joins-turn'
 import { agentSessionSendBodyFingerprint } from '../../../shared/agent-session/requests/structured-agent-session-send-mutation'
 import { QueuedMessageNotOwedError } from './queued-messages/queued-message-consume-error'
 import type { QueuedMessageRow } from './queued-messages/queued-message-table'
@@ -141,7 +142,11 @@ export function nextJournalDomainQueueCard(
           continue
         }
       }
-      const joins = card.deliveryMode === 'steer' || (mail && selection.mailJoinsTurn !== false)
+      const joins = queuedCardJoinsRunningTurn({
+        deliveryMode: card.deliveryMode,
+        mail: Boolean(mail),
+        mailJoinsTurn: selection.mailJoinsTurn
+      })
       if (steer && (card.body.command || !joins)) {
         continue
       }

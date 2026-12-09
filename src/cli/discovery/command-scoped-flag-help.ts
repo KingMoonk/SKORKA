@@ -164,7 +164,7 @@ const COMMAND_SCOPED_FLAG_HELP: Record<string, Record<string, string>> = {
     type: '--type <type>          status (default, except --to bot:<name> without --on or --on-client, which needs an explicit --type handoff, question or status), dispatch, worker_done, merge_ready, escalation, handoff, decision_gate, or question',
     priority: '--priority <level>     Message priority: normal, high, or urgent',
     delivery:
-      '--delivery <queue|immediate> Default: queue; immediate refuses busy, held, or settled local workers',
+      '--delivery <steer|queue|immediate> Default: steer; steer joins a running turn when the agent can take it, queue waits until the turn ends, immediate refuses busy, held, or settled local workers',
     'thread-id': '--thread-id <id>       Thread or parent message ID',
     payload:
       '--payload <json>       Raw structured payload JSON (prefer --task-id/--dispatch-id/--outcome)',

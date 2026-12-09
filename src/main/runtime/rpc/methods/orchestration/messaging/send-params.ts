@@ -11,6 +11,7 @@ import {
   getLifecycleGroupRecipientError,
   isDispatchMutationMessageType,
   SEND_FOR_QUESTION_EMPTY_ERROR,
+  sendDeliveryInterruptError,
   sendInterruptArgumentError,
   WORKER_DONE_BLANK_BODY_ERROR
 } from '../../../../../../shared/rpc-contract/orchestration/orchestration-params'
@@ -60,8 +61,9 @@ export const SendParams = lazyZodSchema(() =>
       forQuestion: z.string().trim().min(1, SEND_FOR_QUESTION_EMPTY_ERROR).optional(),
       /** Stop a busy worker's current turn (its chat interrupt or terminal Stop key) so this message delivers as its next turn. */
       interrupt: OptionalBoolean,
-      /** Delivery mode: `queue` (default) queues when busy/held; `immediate` refuses busy, held, or settled workers. */
-      delivery: z.enum(['queue', 'immediate']).optional(),
+      /** `steer` (default, when omitted) joins a running turn when the agent can take mid-turn input;
+       *  `queue` waits until that turn ends; `immediate` refuses busy, held, or settled workers. */
+      delivery: z.enum(['steer', 'queue', 'immediate']).optional(),
       waitForLifecycleSettlement: OptionalBoolean,
       devMode: OptionalBoolean
     })
@@ -102,18 +104,24 @@ export const SendParams = lazyZodSchema(() =>
           })
         }
       }
+      const deliveryInterrupt = sendDeliveryInterruptError(params)
+      if (deliveryInterrupt) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: deliveryInterrupt,
+          path: ['delivery']
+        })
+      }
       if (params.delivery === 'immediate') {
-        const error = params.interrupt
-          ? '--delivery immediate cannot be combined with --interrupt.'
-          : isDispatchMutationMessageType(params.type)
-            ? `--delivery immediate cannot be used with --type ${params.type}.`
-            : params.on !== undefined || params.onClient !== undefined
-              ? '--delivery immediate targets a local worker Dispatch (`--to dispatch:<id>`), not --on or --on-client peer mail.'
-              : params.item !== undefined
-                ? '--delivery immediate cannot be combined with --item.'
-                : !params.to?.startsWith('dispatch:') || params.to.length <= 'dispatch:'.length
-                  ? '--delivery immediate requires --to dispatch:<id>.'
-                  : undefined
+        const error = isDispatchMutationMessageType(params.type)
+          ? `--delivery immediate cannot be used with --type ${params.type}.`
+          : params.on !== undefined || params.onClient !== undefined
+            ? '--delivery immediate targets a local worker Dispatch (`--to dispatch:<id>`), not --on or --on-client peer mail.'
+            : params.item !== undefined
+              ? '--delivery immediate cannot be combined with --item.'
+              : !params.to?.startsWith('dispatch:') || params.to.length <= 'dispatch:'.length
+                ? '--delivery immediate requires --to dispatch:<id>.'
+                : undefined
         if (error) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, message: error, path: ['delivery'] })
         }

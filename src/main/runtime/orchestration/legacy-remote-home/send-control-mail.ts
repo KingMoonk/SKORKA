@@ -91,7 +91,8 @@ export function sendFederatedControlMail(args: {
       type: (params.type ?? 'status') as MessageType,
       priority: (params.priority ?? 'normal') as MessagePriority,
       threadId: params.threadId ?? null,
-      payload: callerPayload ?? null
+      payload: callerPayload ?? null,
+      ...(params.delivery === 'queue' ? { delivery: 'queue' as const } : {})
     })
   })
   const relayed = withSendWarnings({

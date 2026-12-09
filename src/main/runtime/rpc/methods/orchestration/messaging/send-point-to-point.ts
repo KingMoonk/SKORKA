@@ -24,6 +24,7 @@ import {
   workerReportRefusal,
   type WorkerReportRefusal
 } from '../../../../orchestration/workers/reports/worker-report-admission'
+import { annotatePointToPointMailDelivery } from './send-mail-delivery'
 import { interruptWorkerTurnAndNudge } from './worker-turn-interrupt'
 import {
   prepareSentSessionRequest,
@@ -127,7 +128,8 @@ export function sendPointToPointMessage(args: {
         runtime,
         messageRunId ?? legacyCoordinatorRunId,
         to
-      )
+      ),
+      ...(params.delivery === 'queue' ? { sendDelivery: 'queue' as const } : {})
     })
     if (isDispatchMutationMessageType(msg.type)) {
       const taskId = parseMessageTaskId(payload)
@@ -237,7 +239,7 @@ export function sendPointToPointMessage(args: {
     return { ...committed, receipt: { ...committed.receipt, interrupt } }
   }
   committed.nudge()
-  return committed
+  return annotatePointToPointMailDelivery(committed, db, to, messageType, params.delivery)
 }
 
 type LifecycleRefusal = {

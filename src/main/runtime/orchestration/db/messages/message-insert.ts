@@ -12,6 +12,7 @@ import { notifyPeerMailQueued } from '../../federation/peer-mail/peer-mail-waite
 import { ORCHESTRATION_UNBOUND_RUN_ID as UNBOUND_RUN_ID } from '../../../../../shared/orchestration/orchestration-rpc-contract'
 import { MESSAGE_COLUMN_LIST } from '../row-column-lists'
 import { callerMailProvenance, type OrcaAuthoredMail } from './message-orca-provenance'
+import { messagesHoldUntilTurn, recordQueuedSendDelivery } from './message-send-delivery'
 import { recordMessageSenderDispatch } from './message-sender-dispatch'
 import { recordWorkerDockDelegation } from '../../dock/worker-dock-delegations'
 import { workerDockDelegationWake } from '../../dock/worker-dock-delegation-wake'
@@ -42,6 +43,8 @@ export type MessageInsert = {
   orcaAuthored?: OrcaAuthoredMail
   /** The chat the sender addressed (bare session id), before routing rewrote `to` to its mailbox. */
   addressedSession?: string
+  /** Explicit `--delivery queue`. Omitted mail steers into a running turn when the agent can take it. */
+  sendDelivery?: 'queue'
   /** False for a group send's fan-out: it never records a handoff to one chat. */
   delegation?: boolean
 }
@@ -101,6 +104,9 @@ export function insertMessage(this: OrchestrationDb, msg: MessageInsert): Messag
       handled,
       handled
     )
+    if (msg.sendDelivery === 'queue') {
+      recordQueuedSendDelivery(this.db, id)
+    }
     // A handoff to another chat is remembered with the mail, so the sender's island can show its work.
     delegated = recordWorkerDockDelegation(this, { ...msg, type }, id)
     if (handoff) {
@@ -140,6 +146,13 @@ export function insertMessages(this: OrchestrationDb, messages: MessageInsert[])
   }
 }
 
+export function messageHoldsUntilTurn(
+  this: OrchestrationDb,
+  messageIds: readonly string[]
+): boolean {
+  return messagesHoldUntilTurn(this.db, messageIds)
+}
+
 export function commitWorkerDoneMessageMutation<T>(this: OrchestrationDb, mutation: () => T): T {
   return runLifecycleWriteTransaction(this.db, WORKER_DONE_MESSAGE_SAVEPOINT, mutation)
 }
@@ -147,6 +160,7 @@ export function commitWorkerDoneMessageMutation<T>(this: OrchestrationDb, mutati
 export type MessageInsertMethods = {
   insertMessage: typeof insertMessage
   insertMessages: typeof insertMessages
+  messageHoldsUntilTurn: typeof messageHoldsUntilTurn
   commitWorkerDoneMessageMutation: typeof commitWorkerDoneMessageMutation
 }
 
@@ -154,6 +168,7 @@ export function attachMessageInsert(ctor: { prototype: object }): void {
   Object.assign(ctor.prototype, {
     insertMessage,
     insertMessages,
+    messageHoldsUntilTurn,
     commitWorkerDoneMessageMutation
   })
 }

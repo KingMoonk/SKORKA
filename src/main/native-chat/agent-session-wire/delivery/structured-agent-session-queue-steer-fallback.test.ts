@@ -1,5 +1,8 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { AGENT_JOURNAL_THREAD_SCOPE } from '../../../../shared/agent-session/journal/agent-session-journal-types'
+import { CLAUDE_STRUCTURED_AGENT } from '../../../claude/structured/claude-structured-agent-definition'
+import { CODEX_STRUCTURED_AGENT } from '../../../codex/structured/launch/codex-structured-agent-definition'
+import { queuedCardJoinsRunningTurn } from '../../agent-session-journal/queued-card-joins-turn'
 import {
   HOST_TEST_NOW as NOW,
   HOST_TEST_SESSION as SESSION,
@@ -117,4 +120,32 @@ it('keeps Send now queued for a queue-mode provider until the turn ends', async 
   await finishRunningTurn(current, 'turn-1')
   await eventually(() => expect(current.dispatch.mock.calls).toHaveLength(before + 1))
   expect(current.interruptTurn).not.toHaveBeenCalled()
+})
+
+describe('steer mail falls back to the turn boundary', () => {
+  it('joins a running turn only for steer mail on an inject provider', () => {
+    expect(CLAUDE_STRUCTURED_AGENT.capabilities.steering).toBe('inject')
+    expect(CODEX_STRUCTURED_AGENT.capabilities.steering).toBe('inject')
+    expect(
+      queuedCardJoinsRunningTurn({ deliveryMode: 'steer', mail: true, mailJoinsTurn: true })
+    ).toBe(true)
+    expect(
+      queuedCardJoinsRunningTurn({ deliveryMode: undefined, mail: true, mailJoinsTurn: true })
+    ).toBe(true)
+    expect(
+      queuedCardJoinsRunningTurn({ deliveryMode: 'queue', mail: true, mailJoinsTurn: true })
+    ).toBe(false)
+    expect(
+      queuedCardJoinsRunningTurn({ deliveryMode: 'steer', mail: true, mailJoinsTurn: false })
+    ).toBe(false)
+  })
+
+  it('still lets a person steer join, and holds a person queue, whatever the mail rule says', () => {
+    expect(
+      queuedCardJoinsRunningTurn({ deliveryMode: 'steer', mail: false, mailJoinsTurn: false })
+    ).toBe(true)
+    expect(
+      queuedCardJoinsRunningTurn({ deliveryMode: 'queue', mail: false, mailJoinsTurn: true })
+    ).toBe(false)
+  })
 })

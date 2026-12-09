@@ -147,7 +147,7 @@ export async function admitImmediateDispatchDelivery(
 export function admitPointToPointDelivery(
   ctx: { runtime: OrcaRuntimeService; revalidateLegacyCoordinator?: () => string },
   to: string,
-  params: { type?: string; delivery?: 'queue' | 'immediate' },
+  params: { type?: string; delivery?: 'steer' | 'queue' | 'immediate' },
   federated: boolean,
   dispatchId?: string
 ): boolean | Promise<boolean> {

@@ -6,6 +6,7 @@ import { journalInputOrder } from '../input-order/journal-input-order'
 import type { JournalReducerState } from '../projection/journal-reducer'
 import { journalManualStop } from './queued-message-pause-marks'
 import type { QueuedMessageRow } from './queued-message-table'
+import { queuedCardJoinsRunningTurn } from '../queued-card-joins-turn'
 
 type QueueWalk = { key: string; first: QueuedMessageRow | null; pastMail?: QueuedMessageRow | null }
 const walks = new WeakMap<object, Map<string, QueueWalk>>()
@@ -20,6 +21,8 @@ export function nextEligibleQueuedCard(input: {
   unavailable: ((card: QueuedMessageRow) => boolean) | undefined
   steer?: boolean
   automatic?: boolean
+  /** False keeps mail out of a running turn on a provider that cannot inject. */
+  mailJoinsTurn?: boolean
 }): QueuedMessageRow | null {
   const order = journalInputOrder(input.state)
   order.cards.ensure(input.state, input.floor)
@@ -29,6 +32,7 @@ export function nextEligibleQueuedCard(input: {
     ...input.revisions,
     order.cards.version(),
     input.steer,
+    input.mailJoinsTurn,
     order.cards.failureHolds(),
     state.latestAcceptedTurnSequence,
     journalInputOrder(state).latestPersonAcceptedSequence(),
@@ -57,7 +61,12 @@ export function nextEligibleQueuedCard(input: {
         continue
       }
       const mail = orchestrationMailNotice(card.body.from)
-      if (input.steer && (card.body.command || (!mail && card.deliveryMode !== 'steer'))) {
+      const joins = queuedCardJoinsRunningTurn({
+        deliveryMode: card.deliveryMode,
+        mail: Boolean(mail),
+        mailJoinsTurn: input.mailJoinsTurn
+      })
+      if (input.steer && (card.body.command || !joins)) {
         continue
       }
       if (!after || !mail) {

@@ -40,9 +40,6 @@ type GroupAgentSnapshot = OrchestrationAddressableAgent & { tabId?: string; leaf
 
 type GroupCandidate = OrchestrationAddressableAgent & { mailbox?: { to: string; runId: string } }
 
-// Status reads for a candidate set that keeps changing during them, at most this many.
-const MAX_STATUS_READS = 3
-
 function listRunGroupCandidates(args: {
   db: OrchestrationDb
   runtime: OrcaRuntimeService
@@ -199,7 +196,8 @@ export async function sendGroupMessage(args: {
   // during that wait need their own, so every status is read again with them.
   let statuses = new Map<string, string | null>()
   for (let attempt = 0; groupAddress.toLowerCase() === '@idle'; attempt++) {
-    if (attempt === MAX_STATUS_READS) {
+    // Status reads for a candidate set that keeps changing during them, at most this many.
+    if (attempt === 3) {
       throw new OrchestrationError(
         'terminal_not_found',
         `The recipients of ${groupAddress} kept changing while their status was read. No message was sent.`
@@ -301,7 +299,8 @@ export async function sendGroupMessage(args: {
         resolution.to
       ),
       // A group send reaches many mailboxes at once; it hands work to no one chat.
-      delegation: false
+      delegation: false,
+      sendDelivery: params.delivery === 'queue' ? 'queue' : undefined
     }))
   )
   groupWarnings.push(

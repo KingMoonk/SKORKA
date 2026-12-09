@@ -35,6 +35,20 @@ export type SendInterruptStatus =
   | 'stop requested'
   | typeof INTERRUPT_UNAVAILABLE
 
+/** `--interrupt` stops the turn. It cannot be combined with a delivery mode, and steer never sets it. */
+export function sendDeliveryInterruptError(params: {
+  interrupt?: boolean
+  delivery?: string
+}): string | undefined {
+  if (
+    params.interrupt &&
+    (params.delivery === 'steer' || params.delivery === 'queue' || params.delivery === 'immediate')
+  ) {
+    return `--delivery ${params.delivery} cannot be combined with --interrupt.`
+  }
+  return undefined
+}
+
 export function sendInterruptArgumentError(params: {
   type?: string
   to?: string

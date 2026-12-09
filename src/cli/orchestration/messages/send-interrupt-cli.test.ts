@@ -159,4 +159,77 @@ describe('orchestration send --interrupt CLI handling', () => {
     expect(newRun.calls.map((c) => c.method)).toEqual(['status.get', 'orchestration.send'])
     expect(newRun.calls[1]?.params).toMatchObject({ delivery: 'immediate' })
   })
+
+  it('forwards --delivery steer and queue without the immediate-delivery capability, and keeps an omitted mode off the wire', async () => {
+    const run = async (delivery?: string) => {
+      const client = new RuntimeClient('/tmp/orca-unused', 1_000, null, null)
+      const calls: { method: string; params: unknown }[] = []
+      vi.spyOn(client, 'call').mockImplementation(async (method: string, params?: unknown) => {
+        calls.push({ method, params })
+        const result =
+          method === 'status.get'
+            ? { capabilities: [ORCHESTRATION_CONTRACT_RUNTIME_CAPABILITY] }
+            : {
+                message: { id: 'msg_1' },
+                ...(delivery === 'steer' ? { mailDelivery: 'steer' } : {})
+              }
+        return { id: `req_${method}`, ok: true, result, _meta: { runtimeId: 'rt_1' } }
+      })
+      const flags = new Map<string, string | boolean>([
+        ['from', 'term_coord'],
+        ['to', 'dispatch:ctx_1'],
+        ['subject', 'Note'],
+        ['body', 'Keep going']
+      ])
+      if (delivery) {
+        flags.set('delivery', delivery)
+      }
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+      await dispatchCliCommand(['orchestration', 'send'], {
+        flags,
+        client,
+        cwd: '/tmp',
+        json: false
+      })
+      return { calls, log }
+    }
+    const steered = await run('steer')
+    expect(steered.calls.map((entry) => entry.method)).toEqual(['orchestration.send'])
+    expect(steered.calls[0]?.params).toMatchObject({ delivery: 'steer' })
+    expect(steered.calls[0]?.params).not.toHaveProperty('interrupt')
+    expect(steered.log.mock.calls[0]?.[0]).toContain('mailDelivery=steer')
+    const queued = await run('queue')
+    expect(queued.calls.map((entry) => entry.method)).toEqual(['orchestration.send'])
+    expect(queued.calls[0]?.params).toMatchObject({ delivery: 'queue' })
+    expect(queued.calls[0]?.params).not.toHaveProperty('interrupt')
+    const omitted = await run()
+    expect(omitted.calls[0]?.params).not.toHaveProperty('delivery')
+    expect(omitted.calls[0]?.params).not.toHaveProperty('interrupt')
+  })
+
+  it('rejects --interrupt combined with steer, queue, or immediate before sending', async () => {
+    for (const delivery of ['steer', 'queue', 'immediate']) {
+      const client = new RuntimeClient('/tmp/orca-unused', 1_000, null, null)
+      const call = vi.spyOn(client, 'call')
+      await expect(
+        dispatchCliCommand(['orchestration', 'send'], {
+          flags: new Map<string, string | boolean>([
+            ['from', 'term_coord'],
+            ['to', 'dispatch:ctx_1'],
+            ['subject', 'Stop'],
+            ['body', 'Switch'],
+            ['interrupt', true],
+            ['delivery', delivery]
+          ]),
+          client,
+          cwd: '/tmp',
+          json: true
+        })
+      ).rejects.toMatchObject({
+        code: 'invalid_argument',
+        message: `--delivery ${delivery} cannot be combined with --interrupt.`
+      })
+      expect(call).not.toHaveBeenCalled()
+    }
+  })
 })

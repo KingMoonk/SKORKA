@@ -17,6 +17,8 @@ export type FederatedControlMessage = {
   priority: MessagePriority
   threadId: string | null
   payload: string | null
+  /** Explicit hold until the worker's running turn ends. Omitted mail steers when that agent can take it. */
+  delivery?: 'queue'
 }
 
 export function encodeFederatedControlMessage(message: FederatedControlMessage): string {
@@ -51,7 +53,8 @@ export function parseFederatedControlMessage(payload: string): FederatedControlM
     priority:
       message.priority === 'high' || message.priority === 'urgent' ? message.priority : 'normal',
     threadId: typeof message.threadId === 'string' ? message.threadId : null,
-    payload: typeof message.payload === 'string' ? message.payload : null
+    payload: typeof message.payload === 'string' ? message.payload : null,
+    ...(message.delivery === 'queue' ? { delivery: 'queue' as const } : {})
   }
 }
 
@@ -113,7 +116,8 @@ export function importFederatedControlMessage(
     type: message.type,
     priority: message.priority,
     threadId: message.threadId ?? undefined,
-    payload: message.payload ?? undefined
+    payload: message.payload ?? undefined,
+    ...(message.delivery === 'queue' ? { sendDelivery: 'queue' as const } : {})
   })
   return { imported: true, type: message.type }
 }

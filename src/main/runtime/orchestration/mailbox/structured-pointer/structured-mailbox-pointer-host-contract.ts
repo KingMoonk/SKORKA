@@ -37,6 +37,8 @@ export type StructuredMailboxPointerHost = {
     expectedRuntimeFence: number
     /** Names its senders as `from`. */
     body: AgentJournalMessageItem
+    /** `queue` waits for the running turn. Omitted steers into it when the provider can take mid-turn input. */
+    delivery?: 'steer' | 'queue'
     /** Rechecked at admission: the mail may have been taken, or its owner changed, while the send waited. */
     stillOwed: () => boolean
     /** Restored mail to it is refused at admission unless an agent is attached and answering. */

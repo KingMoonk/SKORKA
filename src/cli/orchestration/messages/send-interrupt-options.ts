@@ -1,7 +1,10 @@
 import { formatAgentFieldsText } from '../agent-view'
 import { withReceiptNext } from '../receipt-next-text'
 import type { WorkerFollowUpReceipt } from '../workers/worker-start-agent-view'
-import type { SendInterruptStatus } from '../../../shared/rpc-contract/orchestration/orchestration-params'
+import {
+  sendDeliveryInterruptError,
+  type SendInterruptStatus
+} from '../../../shared/rpc-contract/orchestration/orchestration-params'
 import { escapeTerminalControlCharacters } from '../../../shared/terminal/output/terminal-control-character-escape'
 import {
   ORCHESTRATION_BEST_EFFORT_SEND_INTERRUPT_RUNTIME_CAPABILITY,
@@ -11,7 +14,7 @@ import { getOptionalStringFlag } from '../../arguments/flags'
 import type { RuntimeClient } from '../../runtime/client'
 import { RuntimeClientError, type RuntimeCallOptions } from '../../runtime/connection/types'
 
-export type SendDeliveryMode = 'queue' | 'immediate'
+export type SendDeliveryMode = 'steer' | 'queue' | 'immediate'
 
 function assertImmediateDeliveryCapability(capabilities: readonly unknown[]): void {
   if (!capabilities.includes(ORCHESTRATION_SEND_DELIVERY_MODE_RUNTIME_CAPABILITY)) {
@@ -32,17 +35,20 @@ export async function resolveSendDeliveryOptions(
 }> {
   const interrupt = flags.get('interrupt') === true ? true : undefined
   const delivery = getOptionalStringFlag(flags, 'delivery')
-  if (delivery !== undefined && delivery !== 'queue' && delivery !== 'immediate') {
+  if (
+    delivery !== undefined &&
+    delivery !== 'steer' &&
+    delivery !== 'queue' &&
+    delivery !== 'immediate'
+  ) {
     throw new RuntimeClientError(
       'invalid_argument',
-      `Invalid --delivery value "${delivery}". Expected "queue" or "immediate".`
+      `Invalid --delivery value "${delivery}". Expected "steer", "queue", or "immediate".`
     )
   }
-  if (interrupt && delivery === 'immediate') {
-    throw new RuntimeClientError(
-      'invalid_argument',
-      '--delivery immediate cannot be combined with --interrupt.'
-    )
+  const combined = sendDeliveryInterruptError({ interrupt, delivery })
+  if (combined) {
+    throw new RuntimeClientError('invalid_argument', combined)
   }
   if (!interrupt && delivery !== 'immediate') {
     return { interrupt: undefined, delivery, runtimeId: undefined }
@@ -115,6 +121,8 @@ type SendForQuestionReceipt = { question: string; linked: boolean; why?: string 
 export type OrchestrationSendResult = { next?: string; interrupt?: SendInterruptStatus } & (
   | {
       message: { id: string; run_id?: string }
+      /** `steer` joined or will join a running turn; `queue` waits until that turn ends. */
+      mailDelivery?: 'steer' | 'queue'
       lifecycle?: LifecycleSendResult
       forQuestion?: SendForQuestionReceipt
       warnings?: SendRecipientWarning[]

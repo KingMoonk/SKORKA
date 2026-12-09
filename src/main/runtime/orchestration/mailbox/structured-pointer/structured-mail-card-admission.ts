@@ -213,6 +213,7 @@ export async function admitStructuredMailCard<TWaiter extends OrchestrationMessa
     expectedRuntimeFence: fence,
     mailboxHandle,
     body,
+    delivery: db.messageHoldsUntilTurn(ids) ? 'queue' : 'steer',
     stillOwed: () => {
       // Every message of the card, one by one: a check that took one makes the card obsolete.
       const owed = ids.map((id) => ctx.authority.owedTo(sessionId, mailboxHandle, [id]))

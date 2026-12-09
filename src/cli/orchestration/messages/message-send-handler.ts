@@ -260,6 +260,7 @@ type SendFields = {
   questionNotLinked?: string
   warnings?: string[]
   interrupt?: SendInterruptStatus
+  mailDelivery?: 'steer' | 'queue'
   next?: string
 }
 
@@ -280,7 +281,7 @@ function sendFields(value: Exclude<OrchestrationSendResult, { delivery: string }
     next: value.next
   }
   if ('message' in value) {
-    return { messageId: value.message.id, ...common }
+    return { messageId: value.message.id, mailDelivery: value.mailDelivery, ...common }
   }
   if ('recorded' in value) {
     return 'item' in value.recorded
