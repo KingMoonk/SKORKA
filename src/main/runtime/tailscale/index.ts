@@ -1,0 +1,52 @@
+export {
+  TAILSCALE_DARWIN_SOCKET_PATHS,
+  TAILSCALE_POSIX_SOCKET_PATHS,
+  TAILSCALE_WINDOWS_NAMED_PIPE,
+  TAILSCALE_WINDOWS_TCP_LOCALAPI,
+  createNodeLocalApiHttpTransport,
+  createNodeTailscaleCliRunner,
+  createTailscaleLocalApiClient,
+  defaultTailscaleCliCandidates,
+  defaultTailscaleLocalApiTargets,
+  formatTailscaleWhoisAddr,
+  mapTailscaleBackendState,
+  type TailscaleCliRunner,
+  type TailscaleLocalApiClient,
+  type TailscaleLocalApiClientOptions,
+  type TailscaleLocalApiHttpResponse,
+  type TailscaleLocalApiHttpTransport,
+  type TailscaleLocalApiTarget,
+  type TailscaleRawPeer,
+  type TailscaleRawStatus,
+  type TailscaleRawUserProfile,
+  type TailscaleStatusSnapshot,
+  type TailscaleWhoisNode,
+  type TailscaleWhoisResult,
+  type WatchIpnHealthOptions
+} from './tailscale-localapi-client'
+
+export {
+  classifyTailnetWhoisAdmission,
+  createTailscaleIdentityProvider,
+  extractSelfOwnershipContext,
+  parseTailnetPeers,
+  parseTailnetSelfIdentity,
+  type TailnetSelfOwnershipContext,
+  type TailscaleIdentityProvider,
+  type TailscaleIdentityProviderOptions
+} from './tailscale-identity-provider'
+
+export {
+  createTailscaleTransportProvider,
+  type DirectChannelOpenerFactory,
+  type TailscaleTransportProvider,
+  type TailscaleTransportProviderOptions
+} from './tailscale-transport-provider'
+
+export {
+  createPeerAttachmentCancellationFromAbortSignal,
+  createTailscalePeerAttachmentClient,
+  type PeerAttachmentRpcCallOptions,
+  type PeerAttachmentRpcCaller,
+  type TailscalePeerAttachmentClientOptions
+} from './tailscale-peer-attachment-client'
