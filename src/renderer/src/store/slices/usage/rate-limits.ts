@@ -17,6 +17,7 @@ export type RateLimitSlice = {
   refreshRateLimits: (displayedAccounts?: readonly RuntimeTargetUsageProvider[]) => Promise<void>
   refreshProviderUsage: (provider: ProviderRateLimits['provider']) => Promise<void>
   refreshGrokRateLimits: () => Promise<void>
+  refreshKimiRateLimits: () => Promise<void>
   refreshCursorRateLimits: () => Promise<void>
   refreshCopilotRateLimits: () => Promise<void>
   refreshOpenCodeGoRateLimits: () => Promise<void>
@@ -77,6 +78,7 @@ export const createRateLimitSlice: StateCreator<AppState, [], [], RateLimitSlice
         }
       },
       grok: state.refreshGrokRateLimits,
+      kimi: state.refreshKimiRateLimits,
       cursor: state.refreshCursorRateLimits,
       copilot: state.refreshCopilotRateLimits,
       'opencode-go': state.refreshOpenCodeGoRateLimits,
@@ -92,6 +94,15 @@ export const createRateLimitSlice: StateCreator<AppState, [], [], RateLimitSlice
       set({ rateLimits: state })
     } catch (error) {
       console.error('Failed to refresh Grok usage:', error)
+    }
+  },
+
+  refreshKimiRateLimits: async () => {
+    try {
+      const state = await window.api.rateLimits.refreshKimi()
+      set({ rateLimits: state })
+    } catch (error) {
+      console.error('Failed to refresh Kimi usage:', error)
     }
   },
 

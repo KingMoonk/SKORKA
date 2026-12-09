@@ -36,7 +36,10 @@ import { formatBareUsagePercentage } from './usage-percentage-label'
 import { formatUsageChipTitle } from './usage-chip-title'
 import { translate } from '@/i18n/i18n'
 import { useTranslate, useIntlLocale, type Translate } from '@/i18n/use-translate'
-import { getStatusBarUsageSections } from '../composition/status-bar-usage-sections'
+import {
+  getStatusBarCountdownResetTimestamps,
+  getStatusBarUsageSections
+} from '../composition/status-bar-usage-sections'
 import { GroupedPoolUsage } from './usage-grouped-pools'
 import { formatStatusBarSectionLabel } from './usage-pool-label'
 import {
@@ -215,7 +218,7 @@ function CustomUsageText({
   template: string
   limits: ProviderRateLimits
   display: UsagePercentageDisplay
-  now: number
+  now?: number
 }): React.JSX.Element {
   const locale = useIntlLocale()
   const t = useTranslate()
@@ -273,25 +276,23 @@ export function ProviderSegment({
   const calm = p ? isUsageWaitingForCli(p) : false
   const calmClock = useNow(60_000, calm && p?.status === 'error')
   const tightest = p
-    ? mode === 'compact' || p.provider === 'antigravity'
+    ? mode === 'compact' || p.provider === 'antigravity' || p.provider === 'claude'
       ? getUsageHeadlineSection(p, t, 'all')
       : getTightestUsageSection(p, t, 'all')
     : null
-  const sections = getStatusBarUsageSections(p, mode, t)
-  const groupedBuckets = sections.map((section) => section.window).filter(isGroupedUsagePool)
   const showLabels = mode === 'verbose' || !compact
   // Why: gate only the clock, never the label, so visibility can't change width and re-trigger itself.
   const now = useResetCountdownClock(
-    !countdownActive
+    !p
       ? []
-      : template && p
+      : template
         ? getUsageFormatResetTimestamps(p)
-        : mode === 'verbose'
-          ? groupedBuckets
-              .filter((bucket) => clampUsedPercent(bucket.usedPercent) >= USAGE_WARNING_PERCENT)
-              .map((bucket) => bucket.resetsAt)
-          : []
+        : getStatusBarCountdownResetTimestamps(p, mode),
+    countdownActive
   )
+  const activeNow = countdownActive ? now : undefined
+  const sections = getStatusBarUsageSections(p, mode, t, activeNow)
+  const groupedBuckets = sections.map((section) => section.window).filter(isGroupedUsagePool)
 
   const compactBar = barMode === 'compact'
   const chipClass = compactBar
@@ -377,13 +378,13 @@ export function ProviderSegment({
         <MiniBar usedPct={clampUsedPercent(tightest.window.usedPercent)} display={display} />
       ) : null}
       {template ? (
-        <CustomUsageText template={template} limits={p} display={display} now={now} />
+        <CustomUsageText template={template} limits={p} display={display} now={activeNow} />
       ) : showGroupedPools ? (
         <GroupedPoolUsage
           visibleBuckets={groupedBuckets}
           allBuckets={p.buckets ?? []}
           display={display}
-          now={now}
+          now={activeNow}
         />
       ) : sections.length === 0 && p.prepaidBalance ? (
         <span className={compactBar ? 'tabular-nums text-foreground' : 'tabular-nums'}>
@@ -398,7 +399,7 @@ export function ProviderSegment({
               label={
                 mode === 'compact'
                   ? section.label
-                  : formatStatusBarSectionLabel(p, section, now, t, sectionPoolLabels)
+                  : formatStatusBarSectionLabel(p, section, activeNow, t, sectionPoolLabels)
               }
               display={display}
               showLabel={showLabels && section.label !== '' && !(compactBar && section.labelFirst)}
