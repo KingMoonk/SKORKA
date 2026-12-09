@@ -83,7 +83,7 @@ it('names a shared agent’s host as its owner’s computer, never by its enviro
   )
 })
 
-// Its calls and streams go through runtimeEnvironments; main routes them (runtime-environment-shared-hosts.test.ts).
+// Its calls and streams go through runtimeEnvironments; main routes them.
 describe('a shared agent’s host in the window', () => {
   it('sends calls and streams through runtimeEnvironments, with no channel of its own', async () => {
     environmentCall.mockImplementation(

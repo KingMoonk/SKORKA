@@ -26,12 +26,17 @@ export function resolveSendMailDelivery(
 
 function sessionAcceptsMidTurnMail(sessionId: string): boolean {
   const host = getStructuredAgentSessionHost()
-  if (!host?.hasSession(sessionId)) {
+  // Partial test hosts omit hasSession, store, or agents; treat that as no live session.
+  if (!host || typeof host.hasSession !== 'function' || !host.hasSession(sessionId)) {
     return true
   }
-  const record = host.deps.store.getRecord(sessionId)
-  const live = host.deps.adapter.steeringMode?.(sessionId)
-  const declared = record ? host.deps.agents.capabilities(record.provider)?.steering : undefined
+  const deps = host.deps
+  if (!deps?.store || !deps?.agents) {
+    return true
+  }
+  const record = deps.store.getRecord(sessionId)
+  const live = deps.adapter?.steeringMode?.(sessionId)
+  const declared = record ? deps.agents.capabilities(record.provider)?.steering : undefined
   return (live ?? declared) !== 'queue'
 }
 

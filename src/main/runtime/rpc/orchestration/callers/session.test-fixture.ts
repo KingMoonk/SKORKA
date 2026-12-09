@@ -13,8 +13,9 @@ import type { OrchestrationCompatibilityEvidence } from '../../../../../shared/o
 import { ORCHESTRATION_CONTRACT_VERSION } from '../../../../../shared/orchestration/orchestration-runtime-capabilities'
 import { formatOrcaSessionAddress } from '../../../../../shared/agent-session/identity/orca-session-address'
 import { testOrcaSessionId } from '../../../../../shared/agent-session/identity/orca-session-address-test-fixture'
+import { closeBotsDbStores } from '../../../../bots/db-worker/bots-db-worker-entry'
+import { inProcessBotsDbWorkerClient } from '../../../../bots/bot-work-worker.test-fixture'
 import { OrcaRuntimeService } from '../../../orca-runtime'
-
 import { OrchestrationDb } from '../../../orchestration/db/orchestration-db'
 import '../../../orchestration/db/contract-constants'
 import '../../../orchestration/db/messages/mailbox-routing-page'
@@ -25,6 +26,13 @@ import type { RpcRequest, RpcResponse } from '../../core'
 import { RpcDispatcher } from '../../dispatcher'
 import { ORCHESTRATION_METHODS } from '../../methods/orchestration/orchestration'
 import { claudeProviderHandle } from '../../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle-encoding'
+
+/** Test runtimes keep the bots DB handler in process; the worker entry is build output. */
+class SessionCallerRuntime extends OrcaRuntimeService {
+  protected override createBotsDbWorkerClient() {
+    return inProcessBotsDbWorkerClient()
+  }
+}
 
 export const SESSION_X = testOrcaSessionId('4a1f6c2e-8b3d-4e7a-9c15-0d2b6e8f1a37')
 export const SESSION_Y = testOrcaSessionId('7e3b9d15-2c4a-4f86-a0b1-5c9e2d7f3b64')
@@ -79,7 +87,7 @@ export function createSessionCallerHarness(
   })
 ): SessionCallerHarness {
   const db = new OrchestrationDb(':memory:')
-  const runtime = new OrcaRuntimeService()
+  const runtime = new SessionCallerRuntime()
   runtime.setOrchestrationDb(db)
   vi.spyOn(runtime, 'ensureStructuredAgentSessionHost').mockResolvedValue()
   vi.spyOn(runtime, 'getTerminalPaneKey').mockImplementation((handle) =>
@@ -169,6 +177,7 @@ export function createSessionCallerHarness(
       hostRef.current = null
       structuredWorkerIdentities.clear()
       db.close()
+      closeBotsDbStores()
     }
   }
 }
