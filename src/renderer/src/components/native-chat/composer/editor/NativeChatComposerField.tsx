@@ -11,6 +11,8 @@ import { NativeChatReplyStrip } from '../reply/NativeChatReplyStrip'
 import { NativeChatImageAttachmentPreview } from '../../attachments/chips/NativeChatImageAttachmentPreview'
 
 import { useNativeChatComposerDraftUnsaved } from '../../drafts/use-native-chat-draft-unsaved'
+import { readNativeChatDraftCache } from '../../drafts/native-chat-draft-views'
+import { flushNativeChatComposerDraftView } from '../../drafts/use-native-chat-draft'
 import { useNativeChatComposerGlow } from '../../native-chat-composer-glow'
 import { nativeChatComposerPlaceholder } from '../controls/native-chat-composer-placeholder'
 import { useTranslate } from '@/i18n/use-translate'
@@ -124,6 +126,14 @@ export function NativeChatComposerField({
     editorDraftRef.current = value
     onDraftChange(value, input)
   })
+  const liveHandlers = useRef({ onDraftChange, onKeyDown })
+  liveHandlers.current = { onDraftChange, onKeyDown }
+  const publishDraft = (input: NativeChatComposerInput): void =>
+    flushSync(() =>
+      flushNativeChatComposerDraftView(draftScopeKey, input.value, (value) =>
+        liveHandlers.current.onDraftChange(value, input)
+      )
+    )
   const editorSelect = useLatestHandler(onTextareaSelect)
   // An open picker takes Tab first; another mode's hint outranks the suggestion.
   const suggestion = autocomplete.mode === 'none' ? promptSuggestion : undefined
@@ -141,6 +151,8 @@ export function NativeChatComposerField({
     placeholderHint == null &&
     suggestion == null
   const editorKeyDownCapture = useLatestHandler((event: React.KeyboardEvent<HTMLDivElement>) => {
+    const input = textareaRef.current
+    void (input && /^(Enter|ArrowUp|ArrowDown|Tab|Escape)$/.test(event.key) && publishDraft(input))
     if (
       !imeEnterGesture.ownsKeyDown(event) &&
       !acceptNativeChatPromptSuggestion(
@@ -150,7 +162,7 @@ export function NativeChatComposerField({
         imeEnterGesture.isComposing
       )
     ) {
-      onKeyDown(event)
+      liveHandlers.current.onKeyDown(event)
     }
   })
   const acceptSuggestion = useLatestHandler(() => {
@@ -166,6 +178,7 @@ export function NativeChatComposerField({
     if (compositionWasActive) {
       settleImeValue(textareaRef.current!)
     }
+    void (textareaRef.current && publishDraft(textareaRef.current))
     notifyNativeChatComposerState()
   })
   const editorCompositionStart = useLatestHandler(() => {
@@ -180,6 +193,7 @@ export function NativeChatComposerField({
   const editorCompositionEnd = useLatestHandler(() => {
     const compositionWasActive = imeEnterGesture.isComposing()
     imeEnterGesture.setComposing(false)
+    void (textareaRef.current && publishDraft(textareaRef.current))
     if (compositionWasActive) {
       settleImeValue(textareaRef.current!)
     }
@@ -209,10 +223,13 @@ export function NativeChatComposerField({
     }
     droppedDraftClearRef.current = false
     if (draft !== editorDraftRef.current && textarea.value !== draft) {
-      textarea.value = draft
+      const live = readNativeChatDraftCache(draftScopeKey)
+      // Why: a coarse React snapshot must not wipe characters the editor already stored.
+      const keep = live === textarea.value && live !== draft
+      void (keep || (textarea.value = draft))
     }
     editorDraftRef.current = draft
-  }, [draft, imeEnterGesture, textareaRef])
+  }, [draft, draftScopeKey, imeEnterGesture, textareaRef])
 
   // Stable so the memoized option pickers keep their identity.
   const focusComposer = useCallback(() => textareaRef.current?.focus(), [textareaRef])

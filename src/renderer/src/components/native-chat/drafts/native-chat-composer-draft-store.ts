@@ -40,6 +40,34 @@ import {
   sameNativeChatComposerDraftDocument,
   sameNativeChatComposerDraftImages
 } from './native-chat-composer-draft-comparison'
+import {
+  assignDraftDocument,
+  bumpNativeChatComposerDraftRevision,
+  consumePendingLazyDocument
+} from './use-native-chat-draft'
+export {
+  deferNativeChatComposerDraftDocument,
+  duringNativeChatComposerDraftSelfWrite,
+  isNativeChatComposerDraftSelfWrite,
+  nativeChatComposerDraftKeystrokeCount,
+  nativeChatComposerDraftPublishCount,
+  nativeChatComposerDraftRevision,
+  noteNativeChatComposerKeystroke,
+  publishNativeChatComposerDraftView
+} from './use-native-chat-draft'
+
+/** Same paths, whatever key order the editor's history walk produced. */
+export function sameNativeChatPastedTextFiles(
+  left?: Readonly<Record<string, string>>,
+  right?: Readonly<Record<string, string>>
+): boolean {
+  const a = left ?? {}
+  const b = right ?? {}
+  const keys = Object.keys(a)
+  return (
+    left === right || (keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]))
+  )
+}
 import { persistNativeChatComposerDraft } from './native-chat-composer-draft-persistence'
 import {
   type DraftAppend,
@@ -120,30 +148,48 @@ export function updateNativeChatComposerDraft(
   position?: NativeChatDraftPosition
 ): void {
   const scopeKey = currentDraftScope(reference)
+  const lazyRead = consumePendingLazyDocument(scopeKey)
   if (isNativeChatEditDraft(scopeKey) && !ephemeralDrafts.has(scopeKey)) {
     return
   }
   const current = records.get(scopeKey) ?? EMPTY_DRAFT
   const text = change.text ?? current.text
-  const document = 'document' in change ? change.document : current.document
+  const images = change.images ?? current.images
+  const unsavedText = change.unsavedText ?? current.unsavedText
+  const targetSelection =
+    'targetSelection' in change ? change.targetSelection : current.targetSelection
+  const imagesSame = sameNativeChatComposerDraftImages(images, current.images)
+  // Why first: a keystroke only changes text, so pasted-file rebuilds and document walks can wait.
+  const cheapSame =
+    !position &&
+    text === current.text &&
+    targetSelection === current.targetSelection &&
+    unsavedText === current.unsavedText &&
+    imagesSame
+  if (cheapSame && !('document' in change) && change.pastedTextFiles === undefined && !lazyRead) {
+    if (persist === 'immediate' && dirtyScopes.has(scopeKey)) {
+      persistNativeChatComposerDraft(scopeKey, 'immediate')
+    }
+    return
+  }
   const pastedTextFiles = Object.fromEntries(
     Object.entries(change.pastedTextFiles ?? current.pastedTextFiles ?? {}).filter(([id]) =>
       text.includes(nativeChatPastedTextToken(id))
     )
   )
-  const images = change.images ?? current.images
-  const unsavedText = change.unsavedText ?? current.unsavedText
-  const targetSelection =
-    'targetSelection' in change ? change.targetSelection : current.targetSelection
+  const documentSame =
+    !('document' in change) ||
+    (!Object.getOwnPropertyDescriptor(current, 'document')?.get &&
+      sameNativeChatComposerDraftDocument(change.document, current.document))
   if (
-    !position &&
-    targetSelection === current.targetSelection &&
-    JSON.stringify(pastedTextFiles) === JSON.stringify(current.pastedTextFiles ?? {}) &&
-    text === current.text &&
-    sameNativeChatComposerDraftDocument(document, current.document) &&
-    unsavedText === current.unsavedText &&
-    sameNativeChatComposerDraftImages(images, current.images)
+    cheapSame &&
+    documentSame &&
+    sameNativeChatPastedTextFiles(pastedTextFiles, current.pastedTextFiles)
   ) {
+    // Why: the live editor getter replaces a stale document without serializing on this frame.
+    if (lazyRead && current !== EMPTY_DRAFT) {
+      assignDraftDocument(current, current, {}, lazyRead)
+    }
     if (persist === 'immediate' && dirtyScopes.has(scopeKey)) {
       persistNativeChatComposerDraft(scopeKey, 'immediate')
     }
@@ -152,6 +198,7 @@ export function updateNativeChatComposerDraft(
   if (text === '' && images.length === 0 && !targetSelection) {
     installNativeChatDraftRecord(scopeKey)
     reconcileRestoredImageChecks(scopeKey, [])
+    bumpNativeChatComposerDraftRevision(scopeKey)
     notifyScope(scopeKey)
     if (!isNativeChatMemoryOnlyDraft(scopeKey)) {
       persistNativeChatComposerDraft(scopeKey, 'immediate', append)
@@ -165,18 +212,17 @@ export function updateNativeChatComposerDraft(
   const record: DraftRecord = {
     text,
     ...(Object.keys(pastedTextFiles).length ? { pastedTextFiles } : {}),
-    ...(document ? { document } : {}),
     // Why: an unchanged row keeps its identity, so typing does not re-render every image consumer.
-    images: sameNativeChatComposerDraftImages(images, current.images)
-      ? current.images
-      : [...images],
+    images: imagesSame ? current.images : [...images],
     savedAt: nextSavedAt(),
     ...(owner ? { owner } : {}),
     ...(targetSelection ? { targetSelection } : {}),
     ...(unsavedText === undefined ? {} : { unsavedText })
   }
+  assignDraftDocument(record, current, change, lazyRead)
   installNativeChatDraftRecord(scopeKey, record, position)
   reconcileRestoredImageChecks(scopeKey, record.images)
+  bumpNativeChatComposerDraftRevision(scopeKey)
   notifyScope(scopeKey)
   if (isNativeChatMemoryOnlyDraft(scopeKey)) {
     return

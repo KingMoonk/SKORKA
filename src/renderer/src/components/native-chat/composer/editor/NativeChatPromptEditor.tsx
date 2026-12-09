@@ -1,17 +1,17 @@
 import { nativeChatCaretOnVisualEdge } from './native-chat-prompt-caret-edge'
 import { insertAgentReferences } from './native-chat-agent-reference'
-import {
-  nativeChatDraftPositions,
-  hasUnsavedNativeChatComposerDraftChange
-} from '../../drafts/native-chat-composer-draft-memory'
+import { nativeChatDraftPositions } from '../../drafts/native-chat-composer-draft-memory'
 import { useNativeChatPromptOpeningState } from './use-native-chat-prompt-opening-state'
 import { resolveNativeChatPastedText } from '../../paste/native-chat-composer-pasted-text-references'
 import { NativeChatPastedTextScopeProvider } from './native-chat-pasted-text-state'
+import { readNativeChatDraftSnapshot } from '../../drafts/native-chat-draft-views'
 import {
-  readNativeChatDraftSnapshot,
-  writeNativeChatDraftDocument
-} from '../../drafts/native-chat-draft-views'
-import { subscribeToNativeChatComposerDraft } from '../../drafts/native-chat-composer-draft-store'
+  cachedNativeChatPromptText,
+  isNativeChatComposerDraftSelfWrite,
+  readNativeChatComposerDraft,
+  recordNativeChatEditorDraft,
+  subscribeToNativeChatComposerDraft
+} from '../../drafts/use-native-chat-draft'
 
 import { closeHistory } from '@tiptap/pm/history'
 import { Slice } from '@tiptap/pm/model'
@@ -94,6 +94,7 @@ function NativePromptEditor({
   useLayoutEffect(() => {
     adopted.current = snapshot
   }, [snapshot])
+  const syncParent = useRef(true)
   const spellcheck = useAppStore((s) => s.settings?.nativeChatComposerSpellcheck !== false)
   const claimSelection = () => {
     selection.claim()
@@ -172,30 +173,27 @@ function NativePromptEditor({
       ) {
         claimSelection()
       }
-      const pastedTextFiles = transaction.docChanged
-        ? history(current.state.doc, transaction.docs)
-        : undefined
-      // Remote/late draft adoption is already saved; only this window’s edits should persist their document and skill chips.
-      if (
-        scopeKey &&
-        transaction.docChanged &&
-        (!transaction.getMeta('preventUpdate') || hasUnsavedNativeChatComposerDraftChange(scopeKey))
-      ) {
-        writeNativeChatDraftDocument(
-          scopeKey,
-          promptText(current.state.doc),
-          withSideChatPillsAsText(current.getJSON()),
-          pastedTextFiles
-        )
-      }
+      // Remote/late draft adoption is already saved; only this window’s edits should persist their document.
+      syncParent.current = transaction.docChanged
+        ? recordNativeChatEditorDraft({
+            scopeKey,
+            editor: current,
+            transaction,
+            initialText: initialValue,
+            readText: () => promptText(current.state.doc),
+            readCaret: () => promptTextOffset(current.state.doc, current.state.selection.from),
+            pastedTextFiles: history(current.state.doc, transaction.docs),
+            readDocument: () => withSideChatPillsAsText(current.getJSON())
+          })
+        : true
     },
     onUpdate: () => {
-      if (inputRef.current) {
+      if (syncParent.current && inputRef.current) {
         onChange(inputRef.current)
       }
     },
     onSelectionUpdate: () => {
-      if (inputRef.current) {
+      if (syncParent.current && inputRef.current) {
         onSelect(inputRef.current)
       }
     }
@@ -251,9 +249,13 @@ function NativePromptEditor({
     if (!editor || !scopeKey) {
       return
     }
-    const capture = () => historyPaths(editor.state.doc)
+    // Why: this editor's own write already walked the doc for pasted paths.
+    const capture = (): boolean =>
+      isNativeChatComposerDraftSelfWrite(scopeKey) || Boolean(historyPaths(editor.state.doc))
     capture()
-    return subscribeToNativeChatComposerDraft(scopeKey, capture)
+    const release = subscribeToNativeChatComposerDraft(scopeKey, capture)
+    // Why: unmount drops the editor, so the saved draft must already hold its JSON.
+    return () => (release(), void readNativeChatComposerDraft(scopeKey).document)
   }, [editor, scopeKey, historyPaths])
 
   useLayoutEffect(() => editor?.setEditable(!disabled, false), [disabled, editor])
@@ -270,7 +272,9 @@ function NativePromptEditor({
             insertText: (text) =>
               pastePromptContent(editor.view, editor.schema.nodeFromJSON(promptTextContent(text))),
             get value() {
-              return promptText(editor.state.doc)
+              return cachedNativeChatPromptText(editor, editor.state.doc, () =>
+                promptText(editor.state.doc)
+              )
             },
             set value(value: string) {
               const { doc } = editor.state
@@ -359,9 +363,7 @@ function NativePromptEditor({
               insertPromptMention(editor, from, to, token, agent),
             pillSideChatCommand: () => {
               const tr = pillLeadingSideChatCommand(editor)
-              if (tr) {
-                editor.view.dispatch(closeHistory(tr))
-              }
+              void (tr && editor.view.dispatch(closeHistory(tr)))
             },
             removeImageReferences: (attachmentId) => {
               const { tr } = editor.state
