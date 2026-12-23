@@ -410,7 +410,7 @@ describe('Copilot ACP model confirmation before execution', () => {
     expect(chat.executions).toEqual([UNAVAILABLE_DEFAULT])
   })
 
-  it('invalidates confirmation on drift and rejects at commit, queued Send-now release, or batched update', async () => {
+  it('invalidates confirmation on drift, rejects at commit or batched update, and reconfirms a queued card', async () => {
     const behavior: CopilotBehavior = {}
     const chat = await openCopilotChat(behavior)
     await chat.complete(chat.send())
@@ -433,7 +433,7 @@ describe('Copilot ACP model confirmation before execution', () => {
       message: expect.stringContaining('Try again to confirm the selected model')
     })
 
-    // Queued Send-now steer must reject on release if model drifts while the active turn finishes.
+    // A queued card whose model drifts while the active turn finishes must still run on its own model.
     await chat.complete(chat.send(SOL))
     behavior.holdNextPrompt = true
     const active = chat.send(SOL)
@@ -445,21 +445,21 @@ describe('Copilot ACP model confirmation before execution', () => {
     }
     const draftId = queuedRes.value.queued.messageId
     expect(await chat.rig.sendNow(draftId)).toMatchObject({ ok: true })
-    await eventually(() => expect(chat.heldCount()).toBe(1))
+    // SKORKA never cancels a turn to steer: Copilot keeps the card waiting instead of holding it.
+    expect(chat.heldCount()).toBe(0)
     await chat.notifyModelChange(OTHER)
     chat.releasePrompt()
     await chat.complete(active)
-    await eventually(async () => {
-      const sub = await chat.rig.handoff(draftId)
-      expect(sub).toMatchObject({ dispatchState: 'rejected' })
-      expect(sub?.reason).toContain('Try again to confirm the selected model')
-    })
-    expect(chat.executions).toEqual([SOL, SOL, SOL, SOL, SOL])
+    await eventually(async () =>
+      expect(await chat.rig.handoff(draftId)).toMatchObject({ dispatchState: 'accepted' })
+    )
+    expect(chat.executions).toEqual([SOL, SOL, SOL, SOL, SOL, SOL])
 
     // Batched setter reply + newer config_option_update must not overwrite the newer model.
+    await chat.notifyModelChange(OTHER)
     behavior.batchDriftAfterModelWrite = true
     await chat.expectRejected(chat.send(SOL), 'Try again to confirm the selected model')
-    expect(chat.executions).toEqual([SOL, SOL, SOL, SOL, SOL])
+    expect(chat.executions).toEqual([SOL, SOL, SOL, SOL, SOL, SOL])
     expect(await chat.readModel()).toBe(OTHER)
   })
 })
