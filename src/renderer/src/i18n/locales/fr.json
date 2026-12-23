@@ -23169,7 +23169,6 @@
         "recent": "Récents",
         "send": "Envoyer",
         "alternateSteerHint": "{{shortcut}} pour envoyer maintenant",
-        "alternateInterruptHint": "{{shortcut}} pour interrompre et envoyer",
         "previewQueue": "Mettre en file",
         "previewSteer": "Envoyer maintenant",
         "previewSteerQueued": "Envoyer le suivant",

@@ -23520,7 +23520,6 @@
         "moreControls": "More chat controls",
         "exitPlanMode": "Exit plan mode",
         "alternateSteerHint": "{{shortcut}} to steer",
-        "alternateInterruptHint": "{{shortcut}} to interrupt & send",
         "previewQueue": "Queue",
         "previewSteer": "Steer",
         "previewSteerQueued": "Steer queued",

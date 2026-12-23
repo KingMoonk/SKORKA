@@ -23447,7 +23447,6 @@
         "send": "Senden",
         "planMode": "Planen",
         "alternateSteerHint": "{{shortcut}} zum Steuern",
-        "alternateInterruptHint": "{{shortcut}} zum Unterbrechen & Senden",
         "previewQueue": "Einreihen",
         "previewSteer": "Steuern",
         "previewSteerQueued": "Wartende steuern",

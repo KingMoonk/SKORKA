@@ -23450,7 +23450,6 @@
         "planMode": "Planla",
         "send": "Gönder",
         "alternateSteerHint": "Yönlendirmek için {{shortcut}}",
-        "alternateInterruptHint": "Kesip göndermek için {{shortcut}}",
         "previewQueue": "Sıraya al",
         "previewSteer": "Yönlendir",
         "previewSteerQueued": "Sıradakini yönlendir",

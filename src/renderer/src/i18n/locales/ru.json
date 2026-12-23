@@ -24250,7 +24250,6 @@
         "planMode": "Планирование",
         "send": "Отправить",
         "alternateSteerHint": "{{shortcut}}, чтобы направить",
-        "alternateInterruptHint": "{{shortcut}}, чтобы прервать и отправить",
         "previewQueue": "В очередь",
         "previewSteer": "Направить",
         "previewSteerQueued": "Направить следующее",

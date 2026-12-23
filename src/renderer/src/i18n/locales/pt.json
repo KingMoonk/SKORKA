@@ -24431,7 +24431,6 @@
         "planMode": "Planejar",
         "send": "Enviar",
         "alternateSteerHint": "{{shortcut}} para orientar",
-        "alternateInterruptHint": "{{shortcut}} para interromper e enviar",
         "previewQueue": "Colocar na fila",
         "previewSteer": "Orientar",
         "previewSteerQueued": "Orientar o próximo",

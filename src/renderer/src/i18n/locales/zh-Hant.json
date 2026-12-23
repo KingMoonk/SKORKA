@@ -23488,7 +23488,6 @@
         "planMode": "計畫",
         "send": "傳送",
         "alternateSteerHint": "{{shortcut}} 引導",
-        "alternateInterruptHint": "{{shortcut}} 中斷並傳送",
         "previewQueue": "加入佇列",
         "previewSteer": "引導",
         "previewSteerQueued": "引導下一則",
