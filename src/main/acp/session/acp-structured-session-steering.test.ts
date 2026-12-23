@@ -178,8 +178,7 @@ async function openChat(
     })
   }
   const mail = async () => {
-    const result = await rig.send(MAIL_TEXT, 'queue-if-active', { internal: true, from: MAIL })
-      .result
+    const result = await rig.send(MAIL_TEXT, undefined, { internal: true, from: MAIL }).result
     if (!result.ok || !('queued' in result.value)) {
       throw new Error(`Expected a mail card: ${JSON.stringify(result)}`)
     }
