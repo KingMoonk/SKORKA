@@ -4,6 +4,7 @@ import { basename } from 'node:path'
 import type { TailnetPeerIdentity } from '../../../../shared/remote-runtime/transport'
 import { readStoreAttachment } from '../../../native-chat/agent-session-attachments/agent-session-attachment-committed'
 import type { AgentSessionAttachmentStore } from '../../../native-chat/agent-session-attachments/agent-session-attachment-store'
+import { DEFAULT_WS_PORT } from '../../../runtime/rpc/server/runtime-rpc-pairing-types'
 import { getActiveTailscaleTransport } from '../../../runtime/tailscale'
 import type {
   PeerApprovalDecision,
@@ -11,8 +12,6 @@ import type {
   PeerMessagingSecurityContext
 } from '../../../security/peer-messaging'
 import { stageLocalFileIntoAttachmentStore } from '../../media/peer-media-protocol'
-
-const DEFAULT_PEER_MESSAGING_PORT = 41731
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -94,7 +93,8 @@ function resolvePeerEndpointUrl(
   if (!host) {
     throw new Error('unable to resolve tailnet target address or endpoint')
   }
-  const port = target.port ?? DEFAULT_PEER_MESSAGING_PORT
+  // The peer's /peer-messaging route rides its runtime server, so that server's port is the default.
+  const port = target.port ?? DEFAULT_WS_PORT
   const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
   return { baseUrl: `http://${formattedHost}:${port}`, matchedPeer }
 }

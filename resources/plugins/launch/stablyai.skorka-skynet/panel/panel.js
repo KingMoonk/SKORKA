@@ -179,7 +179,7 @@ function renderInbox() {
   const dns = el('input')
   dns.placeholder = 'MagicDNS name'
   const endpoint = el('input')
-  endpoint.placeholder = 'http://100.x.x.x:41731'
+  endpoint.placeholder = 'http://100.x.x.x:6768'
   const body = el('textarea')
   body.rows = 3
   body.placeholder = 'Message'

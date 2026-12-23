@@ -46,16 +46,16 @@ describe('external peer envelope & provenance', () => {
     const first = wrapExternalPeerMessage({
       text: attack,
       sender: {
-        login: 'brother@example.com',
-        displayName: 'Brother',
-        nodeId: 'node-bro',
-        dnsName: 'bro-pc.tailnet.ts.net'
+        login: 'friend@example.com',
+        displayName: 'Friend',
+        nodeId: 'node-friend',
+        dnsName: 'friend-pc.tailnet.ts.net'
       },
       verifiedBy: 'tailscale-whois'
     })
     const second = wrapExternalPeerMessage({
       text: attack,
-      sender: { login: 'brother@example.com' },
+      sender: { login: 'friend@example.com' },
       verifiedBy: 'tailscale-whois'
     })
 
@@ -69,7 +69,7 @@ describe('external peer envelope & provenance', () => {
     expect(rawOpeningTags).toHaveLength(1)
     expect(rawClosingTags).toHaveLength(1)
     expect(first.wrappedText).toContain(`nonce="${first.nonce}"`)
-    expect(first.wrappedText).toContain('sender_login="brother@example.com"')
+    expect(first.wrappedText).toContain('sender_login="friend@example.com"')
     expect(first.wrappedText).toContain('verified_by="tailscale-whois"')
     expect(first.wrappedText).toContain('&lt;/external_peer_message&gt;')
     expect(first.wrappedText).toContain('&lt;external_peer_message nonce="fake"&gt;')
@@ -77,23 +77,23 @@ describe('external peer envelope & provenance', () => {
 
   it('round-trips externalPerson provenance through readAgentMessageSource and formats clearly', () => {
     const source = buildExternalPersonMessageSource({
-      login: 'brother@example.com',
+      login: 'friend@example.com',
       displayName: 'Alex',
-      nodeId: 'node-bro',
+      nodeId: 'node-friend',
       dnsName: 'alex-pc.tailnet.ts.net',
       verifiedBy: 'tailscale-whois'
     })
     const parsed = readAgentMessageSource(source)
     expect(parsed).toBeDefined()
     expect(parsed?.externalPerson).toEqual({
-      login: 'brother@example.com',
+      login: 'friend@example.com',
       displayName: 'Alex',
-      nodeId: 'node-bro',
+      nodeId: 'node-friend',
       dnsName: 'alex-pc.tailnet.ts.net',
       verifiedBy: 'tailscale-whois'
     })
     expect(formatExternalPersonLabel(parsed!.externalPerson!)).toBe(
-      'Alex (brother@example.com) on alex-pc.tailnet.ts.net'
+      'Alex (friend@example.com) on alex-pc.tailnet.ts.net'
     )
   })
 })
@@ -108,24 +108,24 @@ describe('PeerMessagingPolicyStore & PeerSlidingWindowRateLimiter', () => {
     const store = await PeerMessagingPolicyStore.open({
       userDataPath: dir,
       initial: {
-        allowedLogins: ['Chris@Example.com'],
+        allowedLogins: ['Owner@Example.com'],
         allowedTags: ['tag:CoDev']
       },
       env: {}
     })
 
     expect(store.isPeerAllowlisted({ isSelfOwner: true })).toBe(true)
-    expect(store.isPeerAllowlisted({ userLogin: 'chris@example.com' })).toBe(true)
+    expect(store.isPeerAllowlisted({ userLogin: 'owner@example.com' })).toBe(true)
     expect(store.isPeerAllowlisted({ userLogin: 'other@example.com', tags: ['tag:codev'] })).toBe(
       true
     )
     expect(store.isPeerAllowlisted({ userLogin: 'stranger@example.com' })).toBe(false)
 
-    await store.rememberPeer('Brother@Example.com')
-    expect(store.isPeerAllowlisted({ userLogin: 'brother@example.com' })).toBe(true)
+    await store.rememberPeer('Friend@Example.com')
+    expect(store.isPeerAllowlisted({ userLogin: 'friend@example.com' })).toBe(true)
 
     const reloaded = await PeerMessagingPolicyStore.open({ userDataPath: dir, env: {} })
-    expect(reloaded.isPeerAllowlisted({ userLogin: 'brother@example.com' })).toBe(true)
+    expect(reloaded.isPeerAllowlisted({ userLogin: 'friend@example.com' })).toBe(true)
   })
 
   it('enforces per-sender sliding-window rate limits for messages and attachments', () => {
@@ -250,7 +250,7 @@ describe('outside-message approval, tool gate & PeerAuditLog', () => {
     const audit = new PeerAuditLog(dir)
     const entry = await audit.record({
       direction: 'outbound',
-      peerLogin: 'brother@example.com',
+      peerLogin: 'friend@example.com',
       decision: 'allowed',
       attachmentNames: ['demo.mp4'],
       messagePreview: `${'x'.repeat(250)}\nsecond line`
@@ -262,7 +262,7 @@ describe('outside-message approval, tool gate & PeerAuditLog', () => {
     if (!isRecord(saved)) {
       throw new Error('audit entry was not an object')
     }
-    expect(saved.peerLogin).toBe('brother@example.com')
+    expect(saved.peerLogin).toBe('friend@example.com')
     expect(saved.attachmentNames).toEqual(['demo.mp4'])
   })
 })

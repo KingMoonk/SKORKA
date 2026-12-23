@@ -184,7 +184,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
-        allowedLogins: ['brother@example.com'],
+        allowedLogins: ['friend@example.com'],
         inboundMode: 'block_unlisted',
         localTestToken: 'secret-test-token'
       }
@@ -194,9 +194,9 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
         return {
           verifiedBy: 'tailscale-whois' as const,
           isSelfOwner: false,
-          userLogin: 'brother@example.com',
-          nodeId: 'node-bro',
-          dnsName: 'bro-pc.tailnet.ts.net',
+          userLogin: 'friend@example.com',
+          nodeId: 'node-friend',
+          dnsName: 'friend-pc.tailnet.ts.net',
           tailnetIp: addr
         }
       }
@@ -260,7 +260,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
       throw new Error('health response was missing peer')
     }
     expect(health.ok).toBe(true)
-    expect(readString(peer, 'login')).toBe('brother@example.com')
+    expect(readString(peer, 'login')).toBe('friend@example.com')
     expect(readString(peer, 'verifiedBy')).toBe('tailscale-whois')
 
     // Unlisted tailnet IP rejected 403 in block_unlisted mode.
@@ -279,7 +279,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
-        allowedLogins: ['brother@example.com'],
+        allowedLogins: ['friend@example.com'],
         localTestToken: 'tok-media'
       }
     })
@@ -292,7 +292,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const port = await listenServer(server)
     const headers = {
       'X-Orca-Peer-Test-Token': 'tok-media',
-      'X-Orca-Test-Peer-Login': 'brother@example.com'
+      'X-Orca-Test-Peer-Login': 'friend@example.com'
     }
 
     const mediaBytes = Buffer.from('0123456789abcdef')
@@ -374,7 +374,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const security = await createPeerMessagingSecurityContext({
       userDataPath: dir,
       initialPolicy: {
-        allowedLogins: ['brother@example.com'],
+        allowedLogins: ['friend@example.com'],
         maxMessagesPerMinute: 2,
         localTestToken: 'tok-rate'
       }
@@ -393,7 +393,7 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     const headers = {
       'Content-Type': 'application/json',
       'X-Orca-Peer-Test-Token': 'tok-rate',
-      'X-Orca-Test-Peer-Login': 'brother@example.com'
+      'X-Orca-Test-Peer-Login': 'friend@example.com'
     }
 
     const r1 = await fetch(`http://127.0.0.1:${port}/peer-messaging/deliver`, {
@@ -555,7 +555,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
       params: {
         sessionId: 'sess-1',
         text: 'hello',
-        sender: { login: 'bro@example.com' },
+        sender: { login: 'pal@example.com' },
         verifiedBy: 'tailscale-whois'
       },
       surface: 'worker',
@@ -610,7 +610,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
       pluginId: 'skorka.skynet',
       method: 'peer.send',
       params: {
-        target: { endpoint: `http://127.0.0.1:${remotePort}`, userLogin: 'brother@example.com' },
+        target: { endpoint: `http://127.0.0.1:${remotePort}`, userLogin: 'friend@example.com' },
         text: 'Check out this Godot build!',
         attachments: [staged.path]
       },
@@ -634,7 +634,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
       pluginId: 'skorka.skynet',
       method: 'peer.send',
       params: {
-        target: { endpoint: `http://127.0.0.1:${remotePort}`, userLogin: 'brother@example.com' },
+        target: { endpoint: `http://127.0.0.1:${remotePort}`, userLogin: 'friend@example.com' },
         text: 'Check out this Godot build!',
         attachments: [staged.path]
       },
@@ -661,7 +661,7 @@ describe('Plugin Host API 1.11 schemas, capabilities, dispatch, and outbound pee
       pluginId: 'skorka.skynet',
       method: 'peer.send',
       params: {
-        target: { endpoint: `http://127.0.0.1:${remotePort}`, userLogin: 'brother@example.com' },
+        target: { endpoint: `http://127.0.0.1:${remotePort}`, userLogin: 'friend@example.com' },
         text: 'Follow-up note'
       },
       surface: 'worker',

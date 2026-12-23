@@ -46,7 +46,7 @@
         "type": "string",
         "multiline": true,
         "default": "",
-        "placeholder": "brother@example.com, alex@example.com"
+        "placeholder": "friend@example.com, alex@example.com"
       },
       {
         "key": "toolGateMode",
