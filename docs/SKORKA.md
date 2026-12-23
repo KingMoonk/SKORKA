@@ -40,4 +40,4 @@ Orca's scheduled jobs that only make sense for Orca itself (hourly mac build, do
 
 ## Checks
 
-GitHub runs the full checks on every pull request. Locally, run only the tests for files you changed (see [AGENTS.md](./AGENTS.md)).
+GitHub runs the full checks on every pull request. Locally, run only the tests for files you changed (see [AGENTS.md](../AGENTS.md)).
