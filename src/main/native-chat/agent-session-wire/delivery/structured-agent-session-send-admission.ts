@@ -187,9 +187,8 @@ export async function admitStructuredAgentSessionSend(
       context.deps.adapter,
       context.deps.agents,
       ctx.sessionId,
-      record?.provider,
-      // Mail stays one at a time. A person's steer keeps the route through that hold.
-      { respectBackpressure: !fromPerson }
+      // A momentary hold is the drain's to judge: stamped here it would keep mail past the hold.
+      record?.provider
     )
   })
   const host = { store: context.deps.store, sessions: context.sessions }
