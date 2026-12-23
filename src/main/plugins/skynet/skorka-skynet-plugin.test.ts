@@ -599,8 +599,8 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     const clip = inboundB[0]?.attachments.find((item) => item.name === 'clip.mp4')
     const shot = inboundB[0]?.attachments.find((item) => item.name === 'screenshot.png')
     expect(clip && shot).toBeTruthy()
-    expect(readFileSync(shot!.path)).toEqual(png)
-    expect(readFileSync(clip!.path)).toEqual(mp4)
+    expect(readFileSync(shot!.path).equals(png)).toBe(true)
+    expect(readFileSync(clip!.path).equals(mp4)).toBe(true)
     expect(clip!.mediaUrl.startsWith('orca-peer-media://attachment/')).toBe(true)
 
     const range = await fetch(
