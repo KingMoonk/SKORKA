@@ -95,7 +95,7 @@ describe('questions asked of an agent on a paired computer', () => {
       localParty: 'term_asker',
       localPaneKey: null
     }).conversation_id
-  it('a late paired answer retires the notice without consuming another status reply', () => {
+  it('a late paired answer retires the notice without consuming another status reply', async () => {
     asked('msg_q')
     const conversation = db.getPeerMailConversation(conversationId())!
     const reply = {
@@ -106,26 +106,29 @@ describe('questions asked of an agent on a paired computer', () => {
       threadId: 'msg_q',
       replyTo: 'msg_q'
     }
-    storePeerReply(runtime, db, conversation, 'msg_notice', {
+    await storePeerReply(runtime, db, conversation, 'msg_notice', {
       ...reply,
       notice: { requestId: 'msg_q' }
     })
-    storePeerReply(runtime, db, conversation, 'msg_status', reply)
+    await storePeerReply(runtime, db, conversation, 'msg_status', reply)
     const botAnswer = { requestId: 'msg_q', view: { next: 'received' } }
-    storePeerReply(runtime, db, conversation, 'msg_other', {
+    await storePeerReply(runtime, db, conversation, 'msg_other', {
       ...reply,
       replyTo: 'msg_other_request',
       botAnswer
     })
     expect(db.getMessageById('msg_notice')?.read).toBe(0)
-    storePeerReply(runtime, db, conversation, 'msg_answer', {
+    await storePeerReply(runtime, db, conversation, 'msg_answer', {
       ...reply,
       replyTo: undefined,
       botAnswer
     })
     expect(db.getMessageById('msg_notice')?.read).toBe(1)
     expect(db.getMessageById('msg_status')?.read).toBe(0)
-    const result = storePeerReply(runtime, db, conversation, 'msg_result', { ...reply, botAnswer })
+    const result = await storePeerReply(runtime, db, conversation, 'msg_result', {
+      ...reply,
+      botAnswer
+    })
     expect(JSON.parse(result!.payload!).botAnswer.correction).toBeUndefined()
   })
 

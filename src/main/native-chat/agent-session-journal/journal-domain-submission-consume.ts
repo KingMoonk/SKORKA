@@ -184,8 +184,8 @@ export function nextJournalDomainQueueCard(
         mail: Boolean(mail),
         mailJoinsTurn: selection.mailJoinsTurn
       })
-      const joins =
-        (joinsTurn && (card.deliveryMode === 'steer' || !pastBoundaryQueuedCard)) || joinsByBoundary
+      // Mail never jumps a person's card held at the boundary.
+      const joins = (joinsTurn && (!mail || !pastBoundaryQueuedCard)) || joinsByBoundary
       if (steer && (card.body.command || !joins)) {
         pastQueueBarrier = true
         if (boundaryEligible && selection.queueBoundary !== undefined) {

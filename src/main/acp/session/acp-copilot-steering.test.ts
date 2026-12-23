@@ -105,7 +105,7 @@ it('sends the follow-up as the next prompt without cancelling on Copilot promptR
   expect(cancels()).toHaveLength(0)
 })
 
-it('stays queue-only and falls back to cancel-and-resend when initialize omits steering support', async () => {
+it('stays queue-only and waits for the turn to end, uncancelled, when initialize omits steering support', async () => {
   const host = optionRefreshHost({
     provider: 'copilot',
     options: {},
@@ -120,9 +120,11 @@ it('stays queue-only and falls back to cancel-and-resend when initialize omits s
   send('follow-up', TEXT)
   await tick()
   expect(steers()).toHaveLength(0)
-  expect(cancels()).toHaveLength(1)
-  agent.reply(prompts()[0], { stopReason: 'cancelled' })
+  expect(cancels()).toHaveLength(0)
+  expect(prompts()).toHaveLength(1)
+  agent.reply(prompts()[0], { stopReason: 'end_turn' })
   await tick()
+  expect(cancels()).toHaveLength(0)
   expect(prompts()).toHaveLength(2)
   expect(prompts()[1].params).toMatchObject({ prompt: [{ type: 'text', text: TEXT }] })
   agent.reply(prompts()[1], { stopReason: 'end_turn' })

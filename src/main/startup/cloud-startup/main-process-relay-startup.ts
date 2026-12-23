@@ -11,6 +11,7 @@ import {
 import { publishDesktopRelayStatus } from './main-process-relay-status'
 import { mainProcessState as state } from '../main-process-state'
 import { isMainProcessCloudFenced } from './cloud-lifecycle'
+import { sendToAllFullWindows } from '../../window/app-window-routing'
 
 /**
  * The desktop's or Electron `orca serve`'s remote transport. Phones reach this host over Tailscale
@@ -25,7 +26,7 @@ export function startMainProcessRelayService(_runtimeRpc: OrcaRuntimeRpcServer):
   const publish = (status: RemoteTransportStatus): void => {
     const detail = mapTailscaleStatusToRelayDetail(status)
     publishDesktopRelayStatus(detail.status, detail.cellUrl)
-    state.mainWindow?.webContents.send('tailscale:transportStatusChanged', status)
+    sendToAllFullWindows('tailscale:transportStatusChanged', status)
   }
   provider.subscribeStatus(publish)
   void provider.getStatus()

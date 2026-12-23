@@ -102,14 +102,16 @@ it.each(['end_turn', 'cancelled'])(
   }
 )
 
-it('keeps interrupt and send when Hermes does not advertise steer', async () => {
+it('waits for the turn to end, uncancelled, when Hermes does not advertise steer', async () => {
   const { session, agent, send, prompts, cancels } = await runningHermes(false)
   expect((await readAcpLiveOptions(session)).steering).toBe('queue')
   send('follow-up', 'Next')
   await tick()
-  expect(cancels()).toHaveLength(1)
-  agent.reply(prompts()[0], { stopReason: 'cancelled' })
+  expect(cancels()).toHaveLength(0)
+  expect(prompts()).toHaveLength(1)
+  agent.reply(prompts()[0], { stopReason: 'end_turn' })
   await tick()
+  expect(cancels()).toHaveLength(0)
   expect(prompts()[1].params).toMatchObject({ prompt: [{ type: 'text', text: 'Next' }] })
   agent.reply(prompts()[1], { stopReason: 'end_turn' })
 })

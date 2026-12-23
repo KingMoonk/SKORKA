@@ -143,7 +143,7 @@ it('selects queued user cards at a model-step boundary in order and holds mail o
       1,
       JSON.stringify({
         holdReason: null,
-        deliveryMode: 'queue',
+        deliveryMode: 'steer',
         body: {
           kind: 'message',
           role: 'user',
@@ -319,7 +319,7 @@ it('keeps queued tasks and unattended/automation turns as queue barriers at mode
         2,
         JSON.stringify({
           holdReason: null,
-          deliveryMode: 'queue',
+          deliveryMode: 'steer',
           unattended: true,
           body: {
             kind: 'message',

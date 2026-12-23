@@ -81,7 +81,7 @@ it('sends the follow-up as the next prompt when the CodeBuddy turn ends after an
 })
 
 it.each(['refused', 'method-not-found'] as const)(
-  'cancels and resends the follow-up once when session/steer is %s',
+  'sends the follow-up once at the turn boundary, uncancelled, when session/steer is %s',
   async (answer) => {
     const { agent, steer, settled, prompts, cancels } = await steeringCodeBuddy()
     if (answer === 'refused') {
@@ -90,9 +90,11 @@ it.each(['refused', 'method-not-found'] as const)(
       agent.fail(steer, -32601, 'Method not found')
     }
     await tick()
-    expect(cancels()).toHaveLength(1)
-    agent.reply(prompts()[0], { stopReason: 'cancelled' })
+    expect(cancels()).toHaveLength(0)
+    expect(prompts()).toHaveLength(1)
+    agent.reply(prompts()[0], { stopReason: 'end_turn' })
     await tick()
+    expect(cancels()).toHaveLength(0)
     expect(prompts()).toHaveLength(2)
     expect(prompts()[1].params).toMatchObject({ prompt: [{ type: 'text', text: TEXT }] })
     agent.reply(prompts()[1], { stopReason: 'end_turn' })
