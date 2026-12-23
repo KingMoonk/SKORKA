@@ -60,6 +60,15 @@ export {
 } from './tailscale-peer-attachment-client'
 
 export {
+  TAILNET_PEER_MESSAGING_PORT,
+  createTailnetPeerMessagingListener,
+  refreshTailnetPeerMessaging,
+  setTailnetPeerMessagingRefresh,
+  tailnetPeerMessagingBindHost,
+  type TailnetPeerMessagingListener
+} from './tailnet-peer-messaging-listener'
+
+export {
   createPeerMessagingHttpHandler,
   createPeerMessagingHttpServer,
   PEER_MESSAGING_ROUTE_PREFIX,

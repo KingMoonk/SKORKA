@@ -6,6 +6,7 @@ import {
   disposeActiveTailscaleTransport,
   getActiveTailscaleTransport,
   mapTailscaleStatusToRelayDetail,
+  refreshTailnetPeerMessaging,
   setActiveTailscaleTransport
 } from '../../runtime/tailscale'
 import { publishDesktopRelayStatus } from './main-process-relay-status'
@@ -27,6 +28,7 @@ export function startMainProcessRelayService(_runtimeRpc: OrcaRuntimeRpcServer):
     const detail = mapTailscaleStatusToRelayDetail(status)
     publishDesktopRelayStatus(detail.status, detail.cellUrl)
     sendToAllFullWindows('tailscale:transportStatusChanged', status)
+    refreshTailnetPeerMessaging()
   }
   provider.subscribeStatus(publish)
   void provider.getStatus()

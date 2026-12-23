@@ -5,6 +5,13 @@ import { getAgentSessionAttachmentStore } from '../../native-chat/agent-session-
 import type { PluginService } from '../../plugins/plugin-service'
 import { subscribeInboundPeerMessages } from '../../plugins/workers/host-api/plugin-host-peer-messaging-service'
 import {
+  createTailnetPeerMessagingListener,
+  getActiveTailscaleTransport,
+  setTailnetPeerMessagingRefresh,
+  tailnetPeerMessagingBindHost
+} from '../../runtime/tailscale'
+import { createRuntimePeerMessagingRouteHandler } from '../../runtime/tailscale/runtime-peer-messaging-route'
+import {
   ensurePeerMessagingSecurityContext,
   type PeerApprovalRequest
 } from '../../security/peer-messaging'
@@ -87,8 +94,32 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
       delivery: inbound.sessionDelivery?.delivery ?? 'inbox'
     })
   })
+  const stopListening = listenForTailnetPeerMessages(pluginService)
   return () => {
+    stopListening()
     unsubscribe()
     protocol.unhandle(PEER_MEDIA_SCHEME)
+  }
+}
+
+/** Peers reach this app on its tailnet address only while an approved plugin takes their messages. */
+function listenForTailnetPeerMessages(pluginService: PluginService): () => void {
+  const listener = createTailnetPeerMessagingListener({
+    handler: createRuntimePeerMessagingRouteHandler(app.getPath('userData')),
+    onError: (error) => console.warn('[peer-messaging] Tailnet listener failed:', error.message)
+  })
+  const refresh = (): void => {
+    const status = getActiveTailscaleTransport()?.getCurrentStatus() ?? null
+    void listener.sync(
+      pluginService.wantsEvent('peer.messageReceived') ? tailnetPeerMessagingBindHost(status) : null
+    )
+  }
+  setTailnetPeerMessagingRefresh(refresh)
+  const unsubscribe = pluginService.onChanged(refresh)
+  refresh()
+  return () => {
+    unsubscribe()
+    setTailnetPeerMessagingRefresh(null)
+    void listener.sync(null)
   }
 }

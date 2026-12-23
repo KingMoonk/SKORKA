@@ -189,7 +189,11 @@ export function createPeerMessagingHttpHandler(
 }
 
 export function createPeerMessagingHttpServer(options: PeerMessagingHttpOptions): HttpServer {
-  const handler = createPeerMessagingHttpHandler(options)
+  return servePeerMessagingRoutes(createPeerMessagingHttpHandler(options))
+}
+
+/** An HTTP server that answers the peer-messaging routes and nothing else. */
+export function servePeerMessagingRoutes(handler: PeerMessagingHttpRouteHandler): HttpServer {
   return createServer((req, res) => {
     void handler(req, res)
       .then((handled) => {

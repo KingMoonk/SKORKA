@@ -582,7 +582,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
           userLogin: FRIEND,
           dnsName: 'friend-pc.tailnet.ts.net',
           nodeId: 'node-friend',
-          endpoint: `http://${FRIEND_IP}:6768`
+          endpoint: `http://${FRIEND_IP}:41731`
         },
         targetSessionId: 'sess-friend',
         attachments: [pngPath, mp4Path]
@@ -794,7 +794,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       const result = SendResult.parse(
         await app.sendMessage({
           text: `n${i}`,
-          target: { userLogin: FRIEND, endpoint: 'http://100.64.0.20:6768' }
+          target: { userLogin: FRIEND, endpoint: 'http://100.64.0.20:41731' }
         })
       )
       expect(result.sent).toBe(true)
@@ -802,7 +802,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     const limited = SendResult.parse(
       await app.sendMessage({
         text: 'overflow',
-        target: { userLogin: FRIEND, endpoint: 'http://100.64.0.20:6768' }
+        target: { userLogin: FRIEND, endpoint: 'http://100.64.0.20:41731' }
       })
     )
     expect(limited.decision).toBe('rate_limited')
