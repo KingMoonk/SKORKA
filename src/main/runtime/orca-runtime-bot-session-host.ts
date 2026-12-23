@@ -28,6 +28,7 @@ import {
 import type { BotWorkspacePlace } from '../../shared/bots/bot-spawned-agent-mute'
 import { listeningClients } from './orchestration/federation/client-asks/client-ask-listeners'
 import { OrcaRuntimeWithBots } from './orca-runtime-bots'
+import { noteMessageAdmittedForPeerGate } from '../security/peer-messaging'
 
 /** The bot side of the structured chat host and phone attention, layered on the bots it reads. */
 export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots {
@@ -105,7 +106,10 @@ export abstract class OrcaRuntimeWithBotSessionHost extends OrcaRuntimeWithBots 
       assertQueuedMessageAllowed: (sessionId: string, messageId: string) =>
         this.assertStructuredQueuedMessageAllowed(sessionId, messageId),
       restartContinued: () => this.structuredAgentSessionLaunchContinuation.done,
-      onMessageAdmitted: (message: AdmittedMessage) => this.onChatMessageAdmitted(message),
+      onMessageAdmitted: (message: AdmittedMessage) => {
+        noteMessageAdmittedForPeerGate(message)
+        this.onChatMessageAdmitted(message)
+      },
       onPermissionPicked: (sessionId: string, callerKey: string) =>
         noteBotPermissionPicked(this.bots, sessionId, callerKey, (id) =>
           loadedBotGroupMemberBotId(

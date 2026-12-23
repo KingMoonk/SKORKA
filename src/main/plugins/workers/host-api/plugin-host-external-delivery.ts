@@ -8,6 +8,7 @@ import type { AgentSessionAttachmentStore } from '../../../native-chat/agent-ses
 import { getStructuredAgentSessionHost } from '../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import { sendAgentTurn } from '../../../runtime/orchestration/turn-delivery/send-agent-turn'
 import {
+  approveExternalPeerInjection,
   buildExternalPersonMessageSource,
   getActivePeerMessagingSecurity,
   wrapExternalPeerMessage,
@@ -32,6 +33,7 @@ export type ExternalSessionDeliveryInput = {
     displayName?: string
     nodeId?: string
     dnsName?: string
+    tags?: readonly string[]
   }
   /** Server-controlled provenance tag; callers of `sessions.deliverExternal` cannot set this. */
   verifiedBy: string
@@ -94,6 +96,11 @@ export async function deliverExternalToStructuredSession(
   const attachmentPaths = input.attachments ?? []
   const attachmentNames: string[] = []
 
+  // No policy, no audit and nobody to ask: an outside message must not reach an agent unchecked.
+  if (!security) {
+    return { delivered: false, delivery: 'refused', reason: 'peer messaging security unavailable' }
+  }
+
   if (attachmentPaths.length > 0) {
     if (!store) {
       return { delivered: false, delivery: 'refused', reason: 'attachment store unavailable' }
@@ -101,7 +108,7 @@ export async function deliverExternalToStructuredSession(
     for (const filePath of attachmentPaths) {
       const checked = await Promise.resolve(readStoreAttachment(store.rootDir, filePath))
       if (checked.kind !== 'ok') {
-        await security?.audit.record({
+        await security.audit.record({
           direction: 'inbound',
           peerLogin: input.sender.login,
           peerNode: input.sender.nodeId,
@@ -124,9 +131,29 @@ export async function deliverExternalToStructuredSession(
   if (!host) {
     return { delivered: false, delivery: 'refused', reason: 'structured session host unavailable' }
   }
+  const sessionMissing = {
+    delivered: false,
+    delivery: 'refused' as const,
+    reason: `session ${input.sessionId} not found`
+  }
+  const asked = host.deps.store.getRecord(input.sessionId)
+  if (!asked) {
+    return sessionMissing
+  }
+  const approval = await approveExternalPeerInjection(security, {
+    sessionId: input.sessionId,
+    sessionTitle: asked.conversationName ?? input.sessionId,
+    text: input.text,
+    attachmentCount: attachmentNames.length,
+    sender: input.sender
+  })
+  if (!approval.approved) {
+    return { delivered: false, delivery: 'refused', reason: approval.reason }
+  }
+  // The dialog can stay open a long time, so the session is read again for a current fence.
   const record = host.deps.store.getRecord(input.sessionId)
   if (!record) {
-    return { delivered: false, delivery: 'refused', reason: `session ${input.sessionId} not found` }
+    return sessionMissing
   }
 
   const wrapped = wrapExternalPeerMessage({
@@ -171,8 +198,9 @@ export async function deliverExternalToStructuredSession(
     messagePreview: input.text
   }
 
-  // Arm tool policy gate before admitting so mutating tool calls require approval.
-  security?.toolGate.markExternalTurnActive(input.sessionId, wrapped.externalPerson)
+  // Armed before admitting, so the agent's first tool call is already gated.
+  const alreadyGated = security.toolGate.getActiveExternalSource(input.sessionId) !== null
+  security.toolGate.markExternalTurnActive(input.sessionId, wrapped.externalPerson)
 
   const steerOutcome = await sendAgentTurn({
     kind: 'structured-session',
@@ -190,7 +218,7 @@ export async function deliverExternalToStructuredSession(
 
   if (steerOutcome.kind === 'sent' || steerOutcome.kind === 'queued') {
     const delivery = steerOutcome.kind === 'sent' ? 'steered' : 'queued'
-    await security?.audit.record({ ...auditMeta, decision: delivery })
+    await security.audit.record({ ...auditMeta, decision: delivery })
     return { delivered: true, delivery, clientMessageId: steerOutcome.clientMessageId }
   }
 
@@ -213,11 +241,14 @@ export async function deliverExternalToStructuredSession(
 
   if (queueOutcome.kind === 'queued' || queueOutcome.kind === 'sent') {
     const delivery = queueOutcome.kind === 'queued' ? 'queued' : 'steered'
-    await security?.audit.record({ ...auditMeta, decision: delivery })
+    await security.audit.record({ ...auditMeta, decision: delivery })
     return { delivered: true, delivery, clientMessageId: queueOutcome.clientMessageId }
   }
 
-  await security?.audit.record({
+  if (!alreadyGated) {
+    security.toolGate.clearExternalTurn(input.sessionId)
+  }
+  await security.audit.record({
     ...auditMeta,
     decision: 'refused',
     reason: queueOutcome.refusal.message

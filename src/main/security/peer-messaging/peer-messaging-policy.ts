@@ -27,6 +27,8 @@ export const DEFAULT_PEER_MESSAGING_POLICY: PeerMessagingPolicyConfig = {
   maxAttachmentsPerMinute: 20
 }
 
+const MIN_LOCAL_TEST_TOKEN_CHARS = 24
+
 export type PeerIdentityCheck = {
   userLogin?: string
   tags?: readonly string[]
@@ -143,9 +145,11 @@ export class PeerMessagingPolicyStore {
   }
 
   isPeerAllowlisted(peer: PeerIdentityCheck): boolean {
-    if (peer.isSelfOwner) {
-      return true
-    }
+    return peer.isSelfOwner === true || this.isPeerTrusted(peer)
+  }
+
+  /** On the explicit "always allow" list; the owner's own other devices are not until approved once. */
+  isPeerTrusted(peer: Pick<PeerIdentityCheck, 'userLogin' | 'tags'>): boolean {
     if (peer.userLogin) {
       const normalized = normalizeLogin(peer.userLogin)
       if (this.config.allowedLogins.includes(normalized)) {
@@ -287,8 +291,10 @@ function readPolicyEnv(env: NodeJS.ProcessEnv): Partial<PeerMessagingPolicyConfi
       DEFAULT_PEER_MESSAGING_POLICY.maxAttachmentsPerMinute
     )
   }
-  if (env.ORCA_PEER_MESSAGING_LOCAL_TEST_TOKEN?.trim()) {
-    result.localTestToken = env.ORCA_PEER_MESSAGING_LOCAL_TEST_TOKEN.trim()
+  const testToken = env.ORCA_PEER_MESSAGING_LOCAL_TEST_TOKEN?.trim()
+  // Any local process can try the loopback route, so a short token is refused.
+  if (testToken && testToken.length >= MIN_LOCAL_TEST_TOKEN_CHARS) {
+    result.localTestToken = testToken
   }
   return result
 }

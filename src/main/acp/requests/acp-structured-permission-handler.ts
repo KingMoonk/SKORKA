@@ -1,4 +1,7 @@
-import { RequestPermissionResponseSchema } from '../generated/acp-protocol.generated'
+import {
+  RequestPermissionResponseSchema,
+  type RequestPermissionResponse
+} from '../generated/acp-protocol.generated'
 import type { AcpPermissionHandler } from '../protocol/acp-permission-requests'
 import { acpAnswersRequests } from '../launch/acp-launch-permission-modes'
 import type { AcpLaunchSpec } from '../launch/acp-launch-contract'
@@ -10,6 +13,7 @@ import {
 } from './acp-antigravity-worker-orchestration-approval'
 import { isAcpEditInsideScratchFolder } from './acp-scratch-edit-approval'
 import type { AcpStructuredPrompts } from './acp-structured-prompts'
+import { externalPeerTurnHoldsAutoApproval } from '../../security/peer-messaging'
 
 /** A chat's permission answers: none while nobody can answer, Orca's own in full access (and narrow
  *  agent-mode exceptions: scratch edits in accept-edits, Antigravity worker orchestration commands in auto), else the person's. */
@@ -35,6 +39,14 @@ export function acpStructuredPermissionHandler(
         running === 'own' &&
         modeValue !== undefined &&
         modeValue !== 'plan')
+    const askPerson = (): Promise<RequestPermissionResponse> =>
+      prompts
+        .handle('session/request_permission', request, context)
+        .then((reply) => RequestPermissionResponseSchema.parse(reply))
+    // An outside person's message is driving this chat, so the owner answers instead of Orca.
+    if (externalPeerTurnHoldsAutoApproval(child.sessionId)) {
+      return askPerson()
+    }
     let dialectChecked: boolean | undefined
     const isDialectRequest = (): boolean =>
       (dialectChecked ??= Boolean(
@@ -155,8 +167,6 @@ export function acpStructuredPermissionHandler(
         }
       }
     }
-    return prompts
-      .handle('session/request_permission', request, context)
-      .then((reply) => RequestPermissionResponseSchema.parse(reply))
+    return askPerson()
   }
 }

@@ -1,3 +1,5 @@
+import type { AgentJournalMessageItem } from '../../../shared/agent-session/journal/agent-session-journal-types'
+import { PeerApprovalThrottle } from './peer-approval-throttle'
 import { PeerAuditLog } from './peer-audit-log'
 import { PeerMessagingPolicyStore, type PeerMessagingPolicyConfig } from './peer-messaging-policy'
 import { PeerSlidingWindowRateLimiter } from './peer-rate-limiter'
@@ -21,6 +23,11 @@ export {
   type PeerToolGateMode
 } from './peer-messaging-policy'
 export { PeerSlidingWindowRateLimiter, type PeerRateLimitResult } from './peer-rate-limiter'
+export { PeerApprovalThrottle, type ThrottledPeerApprovalDecision } from './peer-approval-throttle'
+export {
+  approveExternalPeerInjection,
+  type ExternalPeerInjection
+} from './external-peer-injection-approval'
 export {
   formatPeerAuditPreview,
   PEER_AUDIT_PREVIEW_MAX_CHARS,
@@ -31,14 +38,11 @@ export {
   type PeerAuditInput
 } from './peer-audit-log'
 export {
-  isMutatingToolCall,
   SessionToolPolicyGate,
   type PeerApprovalCallback,
   type PeerApprovalDecision,
   type PeerApprovalKind,
-  type PeerApprovalRequest,
-  type ToolPolicyEvaluationInput,
-  type ToolPolicyEvaluationResult
+  type PeerApprovalRequest
 } from './session-tool-policy-gate'
 
 export type PeerMessagingSecurityContext = {
@@ -46,6 +50,7 @@ export type PeerMessagingSecurityContext = {
   rateLimiter: PeerSlidingWindowRateLimiter
   audit: PeerAuditLog
   toolGate: SessionToolPolicyGate
+  approvals: PeerApprovalThrottle
   requestApproval: PeerApprovalCallback | null
 }
 
@@ -70,11 +75,14 @@ export async function createPeerMessagingSecurityContext(options: {
     options.now
   )
   const requestApproval = options.requestApproval ?? null
-  const toolGate = new SessionToolPolicyGate(policy, {
-    requestApproval,
-    audit
-  })
-  return { policy, rateLimiter, audit, toolGate, requestApproval }
+  return {
+    policy,
+    rateLimiter,
+    audit,
+    toolGate: new SessionToolPolicyGate(policy),
+    approvals: new PeerApprovalThrottle(options.now),
+    requestApproval
+  }
 }
 
 let pendingContext: Promise<PeerMessagingSecurityContext> | null = null
@@ -111,4 +119,27 @@ export function setActivePeerMessagingSecurity(context: PeerMessagingSecurityCon
 
 export function getActivePeerMessagingSecurity(): PeerMessagingSecurityContext | null {
   return activeContext
+}
+
+/** Orca's own permission answers stand down while an outside person's message drives the session. */
+export function externalPeerTurnHoldsAutoApproval(sessionId: string): boolean {
+  return activeContext?.toolGate.holdsAutoApproval(sessionId) ?? false
+}
+
+/** Follows who a session last took a message from: an outside person arms the gate, the owner opening a turn lifts it. */
+export function noteMessageAdmittedForPeerGate(message: {
+  sessionId: string
+  body: Pick<AgentJournalMessageItem, 'role' | 'from'>
+  joinsRunningTurn: boolean
+}): void {
+  const gate = activeContext?.toolGate
+  if (!gate) {
+    return
+  }
+  const person = message.body.from?.externalPerson
+  if (person) {
+    gate.markExternalTurnActive(message.sessionId, person)
+  } else if (message.body.role === 'user' && !message.body.from && !message.joinsRunningTurn) {
+    gate.clearExternalTurn(message.sessionId)
+  }
 }

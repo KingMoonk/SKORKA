@@ -61,7 +61,6 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
     requestApproval
   }).then((security) => {
     security.requestApproval = requestApproval
-    security.toolGate.setApprovalCallback(requestApproval)
   })
 
   const unsubscribe = subscribeInboundPeerMessages((inbound) => {

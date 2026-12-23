@@ -51,7 +51,7 @@
       {
         "key": "toolGateMode",
         "title": "External tool gate",
-        "description": "How mutating tools are treated during an external-person turn. The desktop SessionToolPolicyGate enforces this mode.",
+        "description": "Shown in the panel only. The desktop decides: while an outside person's message drives an agent, the agent's permission requests go to you instead of being approved automatically. Set ORCA_PEER_MESSAGING_TOOL_GATE_MODE=allow_trusted_peers on the desktop to skip that for people you always allow.",
         "type": "string",
         "enum": ["prompt_on_external_turn", "allow_trusted_peers"],
         "enumLabels": ["Prompt on external turn", "Allow trusted peers"],

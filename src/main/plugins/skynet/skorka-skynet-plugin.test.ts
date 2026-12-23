@@ -327,13 +327,8 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     expect(deliveredText).toContain('&lt;/external_peer_message&gt;')
     expect(deliveredText.split('</external_peer_message>')).toHaveLength(2)
 
-    const tool = await pluginSecurity.toolGate.evaluateToolExecution({
-      sessionId: 'sess-brother',
-      toolName: 'bash_exec'
-    })
-    expect(tool.allowed).toBe(false)
-    expect(tool.reason).toBe('external-turn-approval-denied')
-    expect(tool.externalPerson?.login).toBe(BROTHER)
+    expect(pluginSecurity.toolGate.holdsAutoApproval('sess-brother')).toBe(true)
+    expect(pluginSecurity.toolGate.getActiveExternalSource('sess-brother')?.login).toBe(BROTHER)
 
     const denied = SendResult.parse(
       await callPanel(tables, 'message.send', {
@@ -357,7 +352,6 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     expect(stamps).toContain('rate_limited')
     const pluginAudit = readFileSync(pluginSecurity.audit.filePath, 'utf8')
     expect(pluginAudit).toContain('"direction":"outbound"')
-    expect(pluginAudit).toContain('"direction":"tool_gate"')
   })
 
   it('exchanges a screenshot and clip between two tailnet peers and syncs a design decision', async () => {
@@ -654,12 +648,7 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
       delivery: 'queued'
     })
 
-    const tool = await securityB.toolGate.evaluateToolExecution({
-      sessionId: 'sess-brother',
-      toolName: 'bash_exec'
-    })
-    expect(tool.allowed).toBe(false)
-    expect(tool.reason).toBe('external-turn-approval-denied')
+    expect(securityB.toolGate.holdsAutoApproval('sess-brother')).toBe(true)
 
     const review = DesignRequestResult.parse(
       await callPanel(tablesA, 'design.request', {
@@ -725,7 +714,6 @@ describe('stablyai.skorka-skynet bundled plugin', () => {
     const inboundAudit = readFileSync(securityB.audit.filePath, 'utf8')
     expect(outboundAudit).toContain('"direction":"outbound"')
     expect(inboundAudit).toContain('"direction":"inbound"')
-    expect(inboundAudit).toContain('"direction":"tool_gate"')
   })
 
   it('round-trips skynet MCP tools and the plugin outbound rate limit', async () => {

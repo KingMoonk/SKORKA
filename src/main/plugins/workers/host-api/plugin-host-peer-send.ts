@@ -66,6 +66,16 @@ export type PeerSendResult = {
   attachmentCount: number
 }
 
+/** The test token goes only to this machine: a substring match would also send it to "localhost.example.com". */
+function isLoopbackEndpoint(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
+  } catch {
+    return false
+  }
+}
+
 function resolvePeerEndpointUrl(
   target: PeerSendTarget,
   discoveredPeers: readonly TailnetPeerIdentity[]
@@ -163,7 +173,7 @@ export async function sendPeerMessageOverTailnet(
 
   const extraHeaders: Record<string, string> = {}
   const testToken = security?.policy.getConfig().localTestToken
-  if (testToken && (baseUrl.includes('127.0.0.1') || baseUrl.includes('localhost'))) {
+  if (testToken && isLoopbackEndpoint(baseUrl)) {
     extraHeaders['X-Orca-Peer-Test-Token'] = testToken
   }
 
