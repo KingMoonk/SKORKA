@@ -2,12 +2,15 @@ import {
   resolveWindowsPathExecutable,
   resolveWindowsPathExecutableAsync
 } from '@orca/process-host/windows-path-executable'
-import { isWslUncPath, wslDistroForCommand } from '../../../../shared/file-access/wsl-paths'
+import { withWindowsLongPathGitArgs } from '../../../../shared/git/compatibility/windows-long-path-git-args'
+import { wslDistroForCommand } from '../../../../shared/file-access/wsl-paths'
+import { assertWslBridgePathOnline } from '../../../wsl/host-lifecycle/wsl-bridge-offline'
 
 import { waitForPromiseWithSignal } from '../../../../shared/concurrency/abort-signal-reason'
 import { withTimeout } from '../../../../shared/concurrency/promise-timeout-fallback'
 import { isWslDirectGitReadCommand } from '../../../../shared/git/commands/git-command-classification'
 import { withFetchSkipAutoMaintenanceArgs } from '../../../../shared/git/fetch/git-fetch-auto-maintenance'
+import { withBackgroundNoFsmonitorArgs } from '../../../../shared/git/compatibility/git-background-fsmonitor-args'
 import {
   disableWslGitReadEnvironment,
   getWslGitReadEnvironment,
@@ -24,12 +27,13 @@ import {
   type ResolvedCommand
 } from './wsl-command-resolution'
 import type { GitExecOptions } from '../git-exec-options'
-import { isMissingCommandBinaryError } from '../process-capture/exec-error'
 
 function spawnGitArgs(args: string[], options: GitExecOptions): string[] {
-  return options.timeout !== undefined || options.signal !== undefined
-    ? withFetchSkipAutoMaintenanceArgs(args)
-    : args
+  const withMaintenance =
+    options.timeout !== undefined || options.signal !== undefined
+      ? withFetchSkipAutoMaintenanceArgs(args)
+      : args
+  return withBackgroundNoFsmonitorArgs(withMaintenance, options.admissionTier)
 }
 
 // Linux Git needs Windows-checkout settings; classify original args and inject only at spawn.
@@ -45,13 +49,16 @@ export function resolveGitCommand(
   args: string[],
   options: GitExecOptions,
   forceLoginShell = false,
-  captureLoginShellOutput = false
+  captureLoginShellOutput = false,
+  skipWindowsPathResolution = false
 ): ResolvedCommand {
+  // Windows Git in a bridge worktree reads it over 9P without reaching resolveCommand (slice 10).
+  assertWslBridgePathOnline(options.cwd)
   if (usesHostGitForWslLinkedWorktree(options.cwd, options.wslDistro)) {
     // Why: WSL Git resolves a Windows-authored linked-worktree pointer relative to cwd.
     return {
-      binary: resolveWindowsPathExecutable('git', options.env),
-      args: spawnGitArgs(args, options),
+      binary: skipWindowsPathResolution ? 'git' : resolveWindowsPathExecutable('git', options.env),
+      args: withWindowsLongPathGitArgs(spawnGitArgs(args, options)),
       cwd: options.cwd,
       wsl: null,
       wslMode: null
@@ -69,66 +76,33 @@ export function resolveGitCommand(
     }
     void getWslGitReadEnvironment(distro)
   }
-  return resolveGitCommandWithoutProbe(args, options, captureLoginShellOutput)
-}
-
-function resolvesHostWindowsGit(options: GitExecOptions): boolean {
-  return (
-    process.platform === 'win32' &&
-    !options.wslDistro &&
-    !(options.cwd !== undefined && options.cwd.length > 0 && isWslUncPath(options.cwd))
+  return resolveGitCommandWithoutProbe(
+    args,
+    options,
+    captureLoginShellOutput,
+    skipWindowsPathResolution
   )
 }
 
-/** Same routing as resolveGitCommand, but host git.exe lookup never statSyncs on the main thread. */
-export async function resolveGitCommandAsync(
+async function withAsyncWindowsGitBinary(
+  resolved: ResolvedCommand,
+  env?: NodeJS.ProcessEnv
+): Promise<ResolvedCommand> {
+  if (process.platform !== 'win32' || resolved.wsl !== null) {
+    return resolved
+  }
+  return { ...resolved, binary: await resolveWindowsPathExecutableAsync('git', env) }
+}
+
+/** Async counterpart of `resolveGitCommand` that avoids main-thread sync PATH probing on Windows. */
+export function resolveGitCommandAsync(
   args: string[],
   options: GitExecOptions,
   forceLoginShell = false,
   captureLoginShellOutput = false
 ): Promise<ResolvedCommand> {
-  if (process.platform !== 'win32') {
-    return resolveGitCommand(args, options, forceLoginShell, captureLoginShellOutput)
-  }
-  if (usesHostGitForWslLinkedWorktree(options.cwd, options.wslDistro)) {
-    return {
-      binary: await resolveWindowsPathExecutableAsync('git', options.env),
-      args: spawnGitArgs(args, options),
-      cwd: options.cwd,
-      wsl: null,
-      wslMode: null
-    }
-  }
-  // Direct-read and every non-host route already run inside resolveGitCommand. Only a Windows
-  // host git.exe stays here, so its lookup can use the async PATH resolver.
-  if (directWslGitReadDistro(args, options, forceLoginShell) || !resolvesHostWindowsGit(options)) {
-    return resolveGitCommand(args, options, forceLoginShell, captureLoginShellOutput)
-  }
-  // Same shape resolveCommand returns for host git: the logical command name, then spawn args.
-  return {
-    binary: await resolveWindowsPathExecutableAsync('git', options.env),
-    command: 'git',
-    args: wslGitArgs(args, options),
-    cwd: options.cwd,
-    wsl: null,
-    wslMode: null
-  }
-}
-
-/** A host git.exe spawn ENOENT is a stale PATH hit; WSL failures and aborts are not. */
-export function isStaleHostGitBinaryError(
-  error: unknown,
-  resolved: ResolvedCommand,
-  alreadyRetried: boolean,
-  signal: AbortSignal | undefined
-): boolean {
-  return (
-    !alreadyRetried &&
-    process.platform === 'win32' &&
-    resolved.wsl === null &&
-    isMissingCommandBinaryError(error) &&
-    !signal?.aborted
-  )
+  const resolved = resolveGitCommand(args, options, forceLoginShell, captureLoginShellOutput, true)
+  return withAsyncWindowsGitBinary(resolved, options.env)
 }
 
 /** Infer the direct-read distro from overrides or UNC cwd so plain reads can bypass login rc output. */
@@ -176,17 +150,44 @@ export function pendingWslDirectGitReadEnvironment(
   )
 }
 
-export function resolveGitCommandWithoutProbe(
+function buildGitCommandWithoutProbe(
   args: string[],
   options: GitExecOptions,
-  captureLoginShellOutput = false
+  captureLoginShellOutput: boolean,
+  skipWindowsPathResolution: boolean
 ): ResolvedCommand {
   return resolveCommand('git', wslGitArgs(args, options), options.cwd, options.wslDistro, {
     useWslLoginShell: Boolean(options.wslDistro),
     captureLoginShellOutput,
     env: options.env,
-    terminationBarrier: Boolean(options.terminationBarrier)
+    terminationBarrier: Boolean(options.terminationBarrier),
+    ...(skipWindowsPathResolution ? { skipWindowsPathResolution: true } : {})
   })
+}
+
+export function resolveGitCommandWithoutProbe(
+  args: string[],
+  options: GitExecOptions,
+  captureLoginShellOutput = false,
+  skipWindowsPathResolution = false
+): ResolvedCommand {
+  return buildGitCommandWithoutProbe(
+    args,
+    options,
+    captureLoginShellOutput,
+    skipWindowsPathResolution
+  )
+}
+
+export function resolveGitCommandWithoutProbeAsync(
+  args: string[],
+  options: GitExecOptions,
+  captureLoginShellOutput = false
+): Promise<ResolvedCommand> {
+  return withAsyncWindowsGitBinary(
+    buildGitCommandWithoutProbe(args, options, captureLoginShellOutput, true),
+    options.env
+  )
 }
 
 function isDirectWslGitNotFound(error: unknown, resolved: ResolvedCommand): boolean {

@@ -1,18 +1,28 @@
-import { RequestPermissionResponseSchema } from '../generated/acp-protocol.generated'
+import {
+  RequestPermissionResponseSchema,
+  type RequestPermissionResponse
+} from '../generated/acp-protocol.generated'
 import type { AcpPermissionHandler } from '../protocol/acp-permission-requests'
 import { acpAnswersRequests } from '../launch/acp-launch-permission-modes'
 import type { AcpLaunchSpec } from '../launch/acp-launch-contract'
-import { acpRunningPermission } from '../options/acp-live-permission-mode'
+import { acpLatestPermissionPick, acpRunningPermission } from '../options/acp-live-permission-mode'
 import * as childState from '../session/children/acp-structured-child'
+import {
+  hasWindowsCwdShadowingLauncher,
+  parseAllowedAntigravityWorkerOrchestrationCommand
+} from './acp-antigravity-worker-orchestration-approval'
+import { isAcpEditInsideScratchFolder } from './acp-scratch-edit-approval'
 import type { AcpStructuredPrompts } from './acp-structured-prompts'
+import { externalPeerTurnHoldsAutoApproval } from '../../security/peer-messaging'
 
-/** A chat's permission answers: none while nobody can answer, Orca's own in full access, else the person's. */
+/** A chat's permission answers: none while nobody can answer, Orca's own in full access (and narrow
+ *  agent-mode exceptions: scratch edits in accept-edits, Antigravity worker orchestration commands in auto), else the person's. */
 export function acpStructuredPermissionHandler(
   session: () => childState.AcpStructuredChild | null,
   _spec: AcpLaunchSpec,
   prompts: AcpStructuredPrompts
 ): AcpPermissionHandler {
-  return (request, context) => {
+  return async (request, context) => {
     const child = session()
     if (!childState.isAcpReadySession(child) || !child.turns?.acceptsRequests) {
       // Nobody can answer during Stop, a steer or teardown.
@@ -29,19 +39,134 @@ export function acpStructuredPermissionHandler(
         running === 'own' &&
         modeValue !== undefined &&
         modeValue !== 'plan')
+    const askPerson = (): Promise<RequestPermissionResponse> =>
+      prompts
+        .handle('session/request_permission', request, context)
+        .then((reply) => RequestPermissionResponseSchema.parse(reply))
+    // An outside person's message is driving this chat, so the owner answers instead of Orca.
+    if (externalPeerTurnHoldsAutoApproval(child.sessionId)) {
+      return askPerson()
+    }
+    let dialectChecked: boolean | undefined
+    const isDialectRequest = (): boolean =>
+      (dialectChecked ??= Boolean(
+        child.spec.dialect.request?.('session/request_permission', request)
+      ))
     // Do not auto-approve questions or permissions outside a confirmed full-access mode.
-    if (
-      fullAccessConfirmed &&
-      acpAnswersRequests(child.spec) &&
-      !child.spec.dialect.request?.('session/request_permission', request)
-    ) {
+    if (fullAccessConfirmed && acpAnswersRequests(child.spec) && !isDialectRequest()) {
       const allow = request.options.find((option) => option.kind === 'allow_once')
       if (allow) {
         return { outcome: { outcome: 'selected', optionId: allow.optionId } }
       }
     }
-    return prompts
-      .handle('session/request_permission', request, context)
-      .then((reply) => RequestPermissionResponseSchema.parse(reply))
+    const canAutoApproveScratchEdit = (
+      current: childState.AcpStructuredChild | null
+    ): current is typeof child & { visualsScratchFolder: string } => {
+      if (
+        !childState.isAcpReadySession(current) ||
+        current.turns?.acceptsRequests !== true ||
+        current.spec.sharedToolProcess?.deliverVisuals !== true ||
+        current.permission !== 'accept-edits' ||
+        acpRunningPermission(current) !== 'accept-edits' ||
+        typeof current.visualsScratchFolder !== 'string' ||
+        isDialectRequest()
+      ) {
+        return false
+      }
+      const latestPick = acpLatestPermissionPick(current)
+      return (
+        latestPick === undefined ||
+        latestPick === 'accept-edits' ||
+        latestPick === 'auto' ||
+        latestPick === 'full-access'
+      )
+    }
+    if (canAutoApproveScratchEdit(child)) {
+      const allow = request.options.find((option) => option.kind === 'allow_once')
+      if (allow) {
+        const withdrawalGeneration = prompts.withdrawalGeneration
+        const insideScratch = await isAcpEditInsideScratchFolder(request, {
+          scratchFolder: child.visualsScratchFolder,
+          cwd: child.cwd
+        })
+        const current = session()
+        // Re-check turn/abort/withdrawal state after filesystem I/O for both approval and prompt fallthrough.
+        if (
+          context.signal.aborted ||
+          prompts.withdrawalGeneration !== withdrawalGeneration ||
+          current !== child ||
+          !childState.isAcpReadySession(current) ||
+          !current.turns?.acceptsRequests
+        ) {
+          return { outcome: { outcome: 'cancelled' } }
+        }
+        if (insideScratch && canAutoApproveScratchEdit(current)) {
+          return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+        }
+      }
+    }
+    const canAutoApproveAntigravityWorkerOrchestration = (
+      current: childState.AcpStructuredChild | null
+    ): current is typeof child => {
+      if (
+        !childState.isAcpReadySession(current) ||
+        current.turns?.acceptsRequests !== true ||
+        current.spec.agent !== 'antigravity' ||
+        current.permission !== 'auto' ||
+        acpRunningPermission(current) !== 'auto' ||
+        isDialectRequest() ||
+        current.spec.dialect.toolCallAgentId?.(request.sessionId, request.toolCall.toolCallId) !==
+          undefined
+      ) {
+        return false
+      }
+      const latestPick = acpLatestPermissionPick(current)
+      return latestPick === undefined || latestPick === 'auto' || latestPick === 'full-access'
+    }
+    const hasActiveWorkerDispatch = (current: typeof child): boolean => {
+      try {
+        return current.hasActiveWorkerDispatch?.() === true
+      } catch {
+        return false
+      }
+    }
+    if (canAutoApproveAntigravityWorkerOrchestration(child)) {
+      const allow = request.options.find((option) => option.kind === 'allow_once')
+      const parsedCommand = allow
+        ? parseAllowedAntigravityWorkerOrchestrationCommand(request, {
+            cwd: child.cwd,
+            orcaCliCommand: child.orcaCliCommand
+          })
+        : null
+      if (allow && parsedCommand && hasActiveWorkerDispatch(child)) {
+        if (parsedCommand.kind === 'ready') {
+          return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+        }
+        const withdrawalGeneration = prompts.withdrawalGeneration
+        const shadowed = await hasWindowsCwdShadowingLauncher(
+          parsedCommand.directories,
+          parsedCommand.stem,
+          child.windowsPathext
+        )
+        const current = session()
+        if (
+          context.signal.aborted ||
+          prompts.withdrawalGeneration !== withdrawalGeneration ||
+          current !== child ||
+          !childState.isAcpReadySession(current) ||
+          !current.turns?.acceptsRequests
+        ) {
+          return { outcome: { outcome: 'cancelled' } }
+        }
+        if (
+          !shadowed &&
+          canAutoApproveAntigravityWorkerOrchestration(current) &&
+          hasActiveWorkerDispatch(current)
+        ) {
+          return { outcome: { outcome: 'selected', optionId: allow.optionId } }
+        }
+      }
+    }
+    return askPerson()
   }
 }

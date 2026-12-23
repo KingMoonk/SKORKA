@@ -7,7 +7,7 @@ export type QueuedMessageSendNowAction = 'steer' | 'interrupt' | 'send'
 
 /** Steer when the provider injects; null keeps a queue-only card waiting so this control cannot cancel. */
 export function queuedMessageCardSendNowAction(
-  card: Pick<QueuedMessageCard, 'hold' | 'command' | 'targetsOtherAgent'>,
+  card: Pick<QueuedMessageCard, 'hold' | 'command' | 'targetsOtherAgent' | 'interruptsTurn'>,
   agentWorking: boolean,
   steerInterrupts: boolean
 ): QueuedMessageSendNowAction | null {
@@ -15,11 +15,8 @@ export function queuedMessageCardSendNowAction(
   if (!agentWorking || card.command) {
     return 'send'
   }
-  if (card.targetsOtherAgent) {
-    return null
-  }
-  // Queue-only providers wait for the turn to end; this control must not cancel it.
-  if (steerInterrupts) {
+  // Queue-only providers and cross-agent or interrupting cards wait for the turn's end; this control must not cancel it.
+  if (steerInterrupts || card.targetsOtherAgent || card.interruptsTurn) {
     return null
   }
   return queuedMessageCardSteers(card) ? 'steer' : 'send'

@@ -3,7 +3,7 @@ import { Readable } from 'node:stream'
 import type { PeerMessagingHttpRouteHandler } from '../../runtime/tailscale/peer-messaging-http'
 import { setActiveTailscaleTransport } from '../../runtime/tailscale/active-tailscale-transport'
 import type { TailscaleTransportProvider } from '../../runtime/tailscale/tailscale-transport-provider'
-import { BROTHER, BROTHER_IP, CHRIS, CHRIS_IP } from './skorka-skynet-plugin-harness'
+import { FRIEND, FRIEND_IP, OWNER, OWNER_IP } from './skorka-skynet-plugin-harness'
 
 function isIncomingMessage(value: unknown): value is IncomingMessage {
   return (
@@ -151,23 +151,23 @@ export function routeFetch(
 }
 
 export function whois(addr: string) {
-  if (addr === CHRIS_IP) {
+  if (addr === OWNER_IP) {
     return {
       verifiedBy: 'tailscale-whois' as const,
       isSelfOwner: false,
-      userLogin: CHRIS,
-      nodeId: 'node-chris',
-      dnsName: 'chris-pc.tailnet.ts.net',
+      userLogin: OWNER,
+      nodeId: 'node-owner',
+      dnsName: 'owner-pc.tailnet.ts.net',
       tailnetIp: addr
     }
   }
-  if (addr === BROTHER_IP) {
+  if (addr === FRIEND_IP) {
     return {
       verifiedBy: 'tailscale-whois' as const,
       isSelfOwner: false,
-      userLogin: BROTHER,
-      nodeId: 'node-bro',
-      dnsName: 'bro-pc.tailnet.ts.net',
+      userLogin: FRIEND,
+      nodeId: 'node-friend',
+      dnsName: 'friend-pc.tailnet.ts.net',
       tailnetIp: addr
     }
   }
@@ -190,10 +190,10 @@ export function installTailnet() {
       state: 'connected',
       mode: 'full',
       self: {
-        nodeId: 'node-chris',
-        dnsName: 'chris-pc.tailnet.ts.net',
-        tailnetIps: [CHRIS_IP],
-        userLogin: CHRIS,
+        nodeId: 'node-owner',
+        dnsName: 'owner-pc.tailnet.ts.net',
+        tailnetIps: [OWNER_IP],
+        userLogin: OWNER,
         backendState: 'Running'
       },
       activePeers: 1,
@@ -201,21 +201,21 @@ export function installTailnet() {
     }),
     discoverPeers: async () => [
       {
-        nodeId: 'node-chris',
-        dnsName: 'chris-pc.tailnet.ts.net',
-        tailnetIp: CHRIS_IP,
-        tailnetIps: [CHRIS_IP],
-        userLogin: CHRIS,
-        hostname: 'chris-pc',
+        nodeId: 'node-owner',
+        dnsName: 'owner-pc.tailnet.ts.net',
+        tailnetIp: OWNER_IP,
+        tailnetIps: [OWNER_IP],
+        userLogin: OWNER,
+        hostname: 'owner-pc',
         online: true
       },
       {
-        nodeId: 'node-bro',
-        dnsName: 'bro-pc.tailnet.ts.net',
-        tailnetIp: BROTHER_IP,
-        tailnetIps: [BROTHER_IP],
-        userLogin: BROTHER,
-        hostname: 'bro-pc',
+        nodeId: 'node-friend',
+        dnsName: 'friend-pc.tailnet.ts.net',
+        tailnetIp: FRIEND_IP,
+        tailnetIps: [FRIEND_IP],
+        userLogin: FRIEND,
+        hostname: 'friend-pc',
         online: false
       }
     ]

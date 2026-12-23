@@ -47,9 +47,8 @@ async function openChat(
     onClose?: (child: FakeAcpChild) => Promise<boolean>
   } = {}
 ) {
-  const base = provider === 'cursor' ? CURSOR_LAUNCH_SPEC : acpLaunchSpecFor(provider)!
   const spec = {
-    ...base,
+    ...(provider === 'cursor' ? CURSOR_LAUNCH_SPEC : acpLaunchSpecFor(provider)!),
     ...(options.dialect ? { dialect: options.dialect } : {}),
     resumePreference: 'resume' as const
   }
@@ -66,8 +65,9 @@ async function openChat(
         ...(meta === undefined ? {} : { _meta: meta })
       })
     )
-    next.on('session/new', (request) => next.reply(request, { sessionId: SESSION }))
-    next.on('session/resume', (request) => next.reply(request, { sessionId: SESSION }))
+    const models = { currentModelId: 'm', availableModels: [{ modelId: 'm', name: 'M' }] }
+    next.on('session/new', (r) => next.reply(r, { sessionId: SESSION, models }))
+    next.on('session/resume', (r) => next.reply(r, { sessionId: SESSION, models }))
     agentsList.push(next)
     return next
   }
@@ -178,8 +178,7 @@ async function openChat(
     })
   }
   const mail = async () => {
-    const result = await rig.send(MAIL_TEXT, 'queue-if-active', { internal: true, from: MAIL })
-      .result
+    const result = await rig.send(MAIL_TEXT, undefined, { internal: true, from: MAIL }).result
     if (!result.ok || !('queued' in result.value)) {
       throw new Error(`Expected a mail card: ${JSON.stringify(result)}`)
     }

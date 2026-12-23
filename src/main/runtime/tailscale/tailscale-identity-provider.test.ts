@@ -35,9 +35,9 @@ const SAMPLE_STATUS: TailscaleRawStatus = {
       KeyExpiry: '2027-01-01T00:00:00Z'
     },
     peer2: {
-      ID: 'nPeerBrother',
-      HostName: 'brother-pc',
-      DNSName: 'brother-pc.tail1234.ts.net.',
+      ID: 'nPeerFriend',
+      HostName: 'friend-pc',
+      DNSName: 'friend-pc.tail1234.ts.net.',
       OS: 'windows',
       UserID: 2002,
       TailscaleIPs: ['100.64.0.3'],
@@ -106,15 +106,15 @@ describe('tailscale-identity-provider', () => {
     expect(peers[0]?.lastSeenIso).toBeUndefined()
 
     expect(peers[1]).toEqual({
-      nodeId: 'nPeerBrother',
-      dnsName: 'brother-pc.tail1234.ts.net',
+      nodeId: 'nPeerFriend',
+      dnsName: 'friend-pc.tail1234.ts.net',
       tailnetIp: '100.64.0.3',
       tailnetIps: ['100.64.0.3'],
       userLogin: 'bob@example.com',
       userDisplayName: 'Bob',
       userId: '2002',
       tags: ['tag:shared-dev'],
-      hostname: 'brother-pc',
+      hostname: 'friend-pc',
       os: 'windows',
       online: false,
       lastSeenIso: '2026-12-08T12:00:00Z'
@@ -152,23 +152,23 @@ describe('tailscale-identity-provider', () => {
   it('marks another tailnet user or tagged node as isSelfOwner false while preserving tags and identity', async () => {
     const sharedPeerClient = createMockClient({
       Node: {
-        StableID: 'nPeerBrother',
-        Name: 'brother-pc.tail1234.ts.net.',
+        StableID: 'nPeerFriend',
+        Name: 'friend-pc.tail1234.ts.net.',
         User: 2002,
         Addresses: ['100.64.0.3/32']
       },
       UserProfile: {
         ID: 2002,
-        LoginName: 'brother@example.com'
+        LoginName: 'friend@example.com'
       }
     })
     const sharedIdentity = createTailscaleIdentityProvider(sharedPeerClient)
     expect(await sharedIdentity.resolveSocketPeer('100.64.0.3', 55555)).toEqual({
       verifiedBy: 'tailscale-whois',
       isSelfOwner: false,
-      userLogin: 'brother@example.com',
-      nodeId: 'nPeerBrother',
-      dnsName: 'brother-pc.tail1234.ts.net',
+      userLogin: 'friend@example.com',
+      nodeId: 'nPeerFriend',
+      dnsName: 'friend-pc.tail1234.ts.net',
       tailnetIp: '100.64.0.3'
     })
 

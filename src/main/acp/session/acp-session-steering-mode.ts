@@ -1,4 +1,5 @@
 import { isAcpReadySession, type AcpStructuredChild } from './children/acp-structured-child'
+import type { AcpStructuredSession } from './acp-structured-session-contract'
 
 /** An open permission or question card. Mail occupancy is not this. */
 function acpSessionSteeringPromptBlocked(session: AcpStructuredChild | null | undefined): boolean {
@@ -16,18 +17,18 @@ export function acpSessionSteeringRoute(
   return isAcpReadySession(session) && session.turns.steersMail ? 'inject' : 'queue'
 }
 
-/** One mail at a time, and no inject while a permission or question card is open.
- *  A person's steer reads the route, so neither hold is stamped onto the card. */
+/** The host keeps later messages until a held steer settles, and no inject while a permission
+ *  or question card is open. A person's steer reads the route, so neither hold is stamped onto the card. */
 export function acpSessionSteeringMode(
   session: AcpStructuredChild | null | undefined,
-  preparingMail: number | undefined
+  preparing: (session: AcpStructuredSession) => boolean
 ): 'inject' | 'queue' {
   return acpSessionSteeringRoute(session) === 'inject' &&
     isAcpReadySession(session) &&
     session.turns.running &&
-    !session.turns.holdsSteers &&
-    !preparingMail &&
-    !acpSessionSteeringPromptBlocked(session)
+    session.turns.takesSteerNow &&
+    !acpSessionSteeringPromptBlocked(session) &&
+    !preparing(session)
     ? 'inject'
     : 'queue'
 }

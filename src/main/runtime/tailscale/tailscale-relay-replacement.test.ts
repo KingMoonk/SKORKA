@@ -115,6 +115,10 @@ vi.mock('../../startup/main-process-state', () => ({
   mainProcessState: harness.state
 }))
 
+vi.mock('../../window/app-window-routing', () => ({
+  sendToAllFullWindows: harness.send
+}))
+
 vi.mock('../../startup/cloud-startup/main-process-connector-startup', () => ({
   isMainProcessCloudFenced: () => false
 }))

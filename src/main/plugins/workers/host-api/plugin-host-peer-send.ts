@@ -4,15 +4,16 @@ import { basename } from 'node:path'
 import type { TailnetPeerIdentity } from '../../../../shared/remote-runtime/transport'
 import { readStoreAttachment } from '../../../native-chat/agent-session-attachments/agent-session-attachment-committed'
 import type { AgentSessionAttachmentStore } from '../../../native-chat/agent-session-attachments/agent-session-attachment-store'
-import { getActiveTailscaleTransport } from '../../../runtime/tailscale'
+import {
+  TAILNET_PEER_MESSAGING_PORT,
+  getActiveTailscaleTransport
+} from '../../../runtime/tailscale'
 import type {
   PeerApprovalDecision,
   PeerApprovalRequest,
   PeerMessagingSecurityContext
 } from '../../../security/peer-messaging'
 import { stageLocalFileIntoAttachmentStore } from '../../media/peer-media-protocol'
-
-const DEFAULT_PEER_MESSAGING_PORT = 41731
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -66,6 +67,16 @@ export type PeerSendResult = {
   attachmentCount: number
 }
 
+/** The test token goes only to this machine: a substring match would also send it to "localhost.example.com". */
+function isLoopbackEndpoint(baseUrl: string): boolean {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase()
+    return host === 'localhost' || host === '[::1]' || /^127(?:\.\d{1,3}){3}$/.test(host)
+  } catch {
+    return false
+  }
+}
+
 function resolvePeerEndpointUrl(
   target: PeerSendTarget,
   discoveredPeers: readonly TailnetPeerIdentity[]
@@ -84,7 +95,7 @@ function resolvePeerEndpointUrl(
   if (!host) {
     throw new Error('unable to resolve tailnet target address or endpoint')
   }
-  const port = target.port ?? DEFAULT_PEER_MESSAGING_PORT
+  const port = target.port ?? TAILNET_PEER_MESSAGING_PORT
   const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
   return { baseUrl: `http://${formattedHost}:${port}`, matchedPeer }
 }
@@ -163,7 +174,7 @@ export async function sendPeerMessageOverTailnet(
 
   const extraHeaders: Record<string, string> = {}
   const testToken = security?.policy.getConfig().localTestToken
-  if (testToken && (baseUrl.includes('127.0.0.1') || baseUrl.includes('localhost'))) {
+  if (testToken && isLoopbackEndpoint(baseUrl)) {
     extraHeaders['X-Orca-Peer-Test-Token'] = testToken
   }
 

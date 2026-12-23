@@ -5,11 +5,19 @@ import { getAgentSessionAttachmentStore } from '../../native-chat/agent-session-
 import type { PluginService } from '../../plugins/plugin-service'
 import { subscribeInboundPeerMessages } from '../../plugins/workers/host-api/plugin-host-peer-messaging-service'
 import {
+  createTailnetPeerMessagingListener,
+  getActiveTailscaleTransport,
+  setTailnetPeerMessagingRefresh,
+  tailnetPeerMessagingBindHost
+} from '../../runtime/tailscale'
+import { createRuntimePeerMessagingRouteHandler } from '../../runtime/tailscale/runtime-peer-messaging-route'
+import {
   ensurePeerMessagingSecurityContext,
   type PeerApprovalRequest
 } from '../../security/peer-messaging'
 
-export function initializeMainProcessPeerMessaging(pluginService: PluginService): void {
+/** Returns the undo, so a retried plugin startup can register the scheme again. */
+export function initializeMainProcessPeerMessaging(pluginService: PluginService): () => void {
   let peerMediaHandler: ((request: Request) => Promise<Response>) | null = null
   protocol.handle(PEER_MEDIA_SCHEME, async (request) => {
     if (!peerMediaHandler) {
@@ -60,10 +68,9 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
     requestApproval
   }).then((security) => {
     security.requestApproval = requestApproval
-    security.toolGate.setApprovalCallback(requestApproval)
   })
 
-  subscribeInboundPeerMessages((inbound) => {
+  const unsubscribe = subscribeInboundPeerMessages((inbound) => {
     pluginService.emitEvent('peer.messageReceived', {
       messageId: inbound.messageId,
       receivedAtIso: inbound.receivedAtIso,
@@ -87,4 +94,32 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
       delivery: inbound.sessionDelivery?.delivery ?? 'inbox'
     })
   })
+  const stopListening = listenForTailnetPeerMessages(pluginService)
+  return () => {
+    stopListening()
+    unsubscribe()
+    protocol.unhandle(PEER_MEDIA_SCHEME)
+  }
+}
+
+/** Peers reach this app on its tailnet address only while an approved plugin takes their messages. */
+function listenForTailnetPeerMessages(pluginService: PluginService): () => void {
+  const listener = createTailnetPeerMessagingListener({
+    handler: createRuntimePeerMessagingRouteHandler(app.getPath('userData')),
+    onError: (error) => console.warn('[peer-messaging] Tailnet listener failed:', error.message)
+  })
+  const refresh = (): void => {
+    const status = getActiveTailscaleTransport()?.getCurrentStatus() ?? null
+    void listener.sync(
+      pluginService.wantsEvent('peer.messageReceived') ? tailnetPeerMessagingBindHost(status) : null
+    )
+  }
+  setTailnetPeerMessagingRefresh(refresh)
+  const unsubscribe = pluginService.onChanged(refresh)
+  refresh()
+  return () => {
+    unsubscribe()
+    setTailnetPeerMessagingRefresh(null)
+    void listener.sync(null)
+  }
 }

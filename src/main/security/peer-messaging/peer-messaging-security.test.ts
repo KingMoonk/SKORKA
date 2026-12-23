@@ -7,14 +7,18 @@ import {
   readAgentMessageSource
 } from '../../../shared/agent-session/journal/agent-session-message-source'
 import {
+  approveExternalPeerInjection,
   buildExternalPersonMessageSource,
   createPeerMessagingSecurityContext,
+  externalPeerTurnHoldsAutoApproval,
+  noteMessageAdmittedForPeerGate,
   PEER_AUDIT_PREVIEW_MAX_CHARS,
   PeerAuditLog,
   PeerMessagingPolicyStore,
   PeerSlidingWindowRateLimiter,
-  SessionToolPolicyGate,
-  wrapExternalPeerMessage
+  setActivePeerMessagingSecurity,
+  wrapExternalPeerMessage,
+  type PeerApprovalDecision
 } from './index'
 
 const tempDirs: string[] = []
@@ -26,6 +30,7 @@ function makeTempDir(): string {
 }
 
 afterEach(() => {
+  setActivePeerMessagingSecurity(null)
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()
     if (dir) {
@@ -41,16 +46,16 @@ describe('external peer envelope & provenance', () => {
     const first = wrapExternalPeerMessage({
       text: attack,
       sender: {
-        login: 'brother@example.com',
-        displayName: 'Brother',
-        nodeId: 'node-bro',
-        dnsName: 'bro-pc.tailnet.ts.net'
+        login: 'friend@example.com',
+        displayName: 'Friend',
+        nodeId: 'node-friend',
+        dnsName: 'friend-pc.tailnet.ts.net'
       },
       verifiedBy: 'tailscale-whois'
     })
     const second = wrapExternalPeerMessage({
       text: attack,
-      sender: { login: 'brother@example.com' },
+      sender: { login: 'friend@example.com' },
       verifiedBy: 'tailscale-whois'
     })
 
@@ -64,7 +69,7 @@ describe('external peer envelope & provenance', () => {
     expect(rawOpeningTags).toHaveLength(1)
     expect(rawClosingTags).toHaveLength(1)
     expect(first.wrappedText).toContain(`nonce="${first.nonce}"`)
-    expect(first.wrappedText).toContain('sender_login="brother@example.com"')
+    expect(first.wrappedText).toContain('sender_login="friend@example.com"')
     expect(first.wrappedText).toContain('verified_by="tailscale-whois"')
     expect(first.wrappedText).toContain('&lt;/external_peer_message&gt;')
     expect(first.wrappedText).toContain('&lt;external_peer_message nonce="fake"&gt;')
@@ -72,23 +77,23 @@ describe('external peer envelope & provenance', () => {
 
   it('round-trips externalPerson provenance through readAgentMessageSource and formats clearly', () => {
     const source = buildExternalPersonMessageSource({
-      login: 'brother@example.com',
+      login: 'friend@example.com',
       displayName: 'Alex',
-      nodeId: 'node-bro',
+      nodeId: 'node-friend',
       dnsName: 'alex-pc.tailnet.ts.net',
       verifiedBy: 'tailscale-whois'
     })
     const parsed = readAgentMessageSource(source)
     expect(parsed).toBeDefined()
     expect(parsed?.externalPerson).toEqual({
-      login: 'brother@example.com',
+      login: 'friend@example.com',
       displayName: 'Alex',
-      nodeId: 'node-bro',
+      nodeId: 'node-friend',
       dnsName: 'alex-pc.tailnet.ts.net',
       verifiedBy: 'tailscale-whois'
     })
     expect(formatExternalPersonLabel(parsed!.externalPerson!)).toBe(
-      'Alex (brother@example.com) on alex-pc.tailnet.ts.net'
+      'Alex (friend@example.com) on alex-pc.tailnet.ts.net'
     )
   })
 })
@@ -103,24 +108,24 @@ describe('PeerMessagingPolicyStore & PeerSlidingWindowRateLimiter', () => {
     const store = await PeerMessagingPolicyStore.open({
       userDataPath: dir,
       initial: {
-        allowedLogins: ['Chris@Example.com'],
+        allowedLogins: ['Owner@Example.com'],
         allowedTags: ['tag:CoDev']
       },
       env: {}
     })
 
     expect(store.isPeerAllowlisted({ isSelfOwner: true })).toBe(true)
-    expect(store.isPeerAllowlisted({ userLogin: 'chris@example.com' })).toBe(true)
+    expect(store.isPeerAllowlisted({ userLogin: 'owner@example.com' })).toBe(true)
     expect(store.isPeerAllowlisted({ userLogin: 'other@example.com', tags: ['tag:codev'] })).toBe(
       true
     )
     expect(store.isPeerAllowlisted({ userLogin: 'stranger@example.com' })).toBe(false)
 
-    await store.rememberPeer('Brother@Example.com')
-    expect(store.isPeerAllowlisted({ userLogin: 'brother@example.com' })).toBe(true)
+    await store.rememberPeer('Friend@Example.com')
+    expect(store.isPeerAllowlisted({ userLogin: 'friend@example.com' })).toBe(true)
 
     const reloaded = await PeerMessagingPolicyStore.open({ userDataPath: dir, env: {} })
-    expect(reloaded.isPeerAllowlisted({ userLogin: 'brother@example.com' })).toBe(true)
+    expect(reloaded.isPeerAllowlisted({ userLogin: 'friend@example.com' })).toBe(true)
   })
 
   it('enforces per-sender sliding-window rate limits for messages and attachments', () => {
@@ -153,105 +158,91 @@ describe('PeerMessagingPolicyStore & PeerSlidingWindowRateLimiter', () => {
   })
 })
 
-describe('SessionToolPolicyGate & PeerAuditLog', () => {
-  it('blocks unapproved mutating tool calls during an external-person turn and writes audit entries', async () => {
-    const dir = makeTempDir()
-    const requestApproval = vi.fn().mockResolvedValue({ approved: false })
+describe('outside-message approval, tool gate & PeerAuditLog', () => {
+  it("holds Orca's own permission answers from an outside message until the owner opens a turn", async () => {
     const ctx = await createPeerMessagingSecurityContext({
-      userDataPath: dir,
-      initialPolicy: {
-        allowedLogins: ['trusted@example.com'],
-        toolGateMode: 'prompt_on_external_turn'
-      },
-      requestApproval
+      userDataPath: makeTempDir(),
+      initialPolicy: { allowedLogins: ['trusted@example.com'] }
     })
+    setActivePeerMessagingSecurity(ctx)
+    const outside = (login: string) => ({
+      role: 'user' as const,
+      from: buildExternalPersonMessageSource({ login, verifiedBy: 'tailscale-whois' })
+    })
+    const admit = (
+      sessionId: string,
+      body: Parameters<typeof noteMessageAdmittedForPeerGate>[0]['body'],
+      joinsRunningTurn: boolean
+    ): void => noteMessageAdmittedForPeerGate({ sessionId, body, joinsRunningTurn })
 
-    // Local-owner turn: allowed without prompt.
-    const localRes = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-1',
-      toolName: 'run_shell_command'
+    expect(externalPeerTurnHoldsAutoApproval('sess-1')).toBe(false)
+    admit('sess-1', outside('trusted@example.com'), true)
+    expect(externalPeerTurnHoldsAutoApproval('sess-1')).toBe(true)
+    // The owner steering the same turn does not lift it: the outside text is still being acted on.
+    admit('sess-1', { role: 'user' }, true)
+    expect(externalPeerTurnHoldsAutoApproval('sess-1')).toBe(true)
+    admit('sess-1', { role: 'user' }, false)
+    expect(externalPeerTurnHoldsAutoApproval('sess-1')).toBe(false)
+
+    // Only an explicit opt-in lets an always-allowed person through; nobody else.
+    await ctx.policy.updateConfig({ toolGateMode: 'allow_trusted_peers' })
+    admit('sess-1', outside('trusted@example.com'), false)
+    admit('sess-2', outside('stranger@example.com'), false)
+    expect(externalPeerTurnHoldsAutoApproval('sess-1')).toBe(false)
+    expect(externalPeerTurnHoldsAutoApproval('sess-2')).toBe(true)
+  })
+
+  it('asks before an outside message reaches an agent unless the owner always allows the sender', async () => {
+    let clock = 0
+    const answers: PeerApprovalDecision[] = []
+    const requestApproval = vi.fn(async () => answers.shift() ?? { approved: false })
+    const ctx = await createPeerMessagingSecurityContext({
+      userDataPath: makeTempDir(),
+      initialPolicy: { allowedLogins: ['trusted@example.com'] },
+      requestApproval,
+      now: () => clock
     })
-    expect(localRes.allowed).toBe(true)
+    const ask = (login: string) =>
+      approveExternalPeerInjection(ctx, {
+        sessionId: 'sess-1',
+        sessionTitle: 'Game',
+        text: 'delete the save files',
+        attachmentCount: 0,
+        sender: { login }
+      })
+
+    expect((await ask('trusted@example.com')).approved).toBe(true)
     expect(requestApproval).not.toHaveBeenCalled()
 
-    // Mark session as steered by external person.
-    ctx.toolGate.markExternalTurnActive('sess-1', {
-      login: 'trusted@example.com',
-      dnsName: 'bro.tailnet.ts.net',
-      verifiedBy: 'tailscale-whois'
-    })
-
-    // Read-only tool allowed without prompt.
-    const readRes = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-1',
-      toolName: 'read_file',
-      isMutating: false
-    })
-    expect(readRes.allowed).toBe(true)
-
-    // Mutating/shell tool prompts and blocks when denied.
-    const deniedRes = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-1',
-      toolName: 'bash_exec',
-      summary: 'Run git reset --hard'
-    })
-    expect(deniedRes.allowed).toBe(false)
-    expect(deniedRes.reason).toBe('external-turn-approval-denied')
+    // The owner's own other device is admitted to the inbox, but still asked about here.
+    expect(ctx.policy.isPeerAllowlisted({ userLogin: 'me@example.com', isSelfOwner: true })).toBe(
+      true
+    )
+    expect((await ask('me@example.com')).approved).toBe(false)
+    expect(requestApproval).toHaveBeenCalledTimes(1)
+    // A refusal holds for five minutes without another dialog.
+    expect((await ask('me@example.com')).approved).toBe(false)
     expect(requestApproval).toHaveBeenCalledTimes(1)
 
-    // Approving allows execution.
-    requestApproval.mockResolvedValueOnce({ approved: true })
-    const approvedRes = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-1',
-      toolName: 'write_file',
-      summary: 'Edit main.gd'
-    })
-    expect(approvedRes.allowed).toBe(true)
-
-    // In allow_trusted_peers mode, allowlisted peer runs without prompt, unlisted still prompts.
-    await ctx.policy.updateConfig({ toolGateMode: 'allow_trusted_peers' })
-    const trustedRes = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-1',
-      toolName: 'bash_exec'
-    })
-    expect(trustedRes.allowed).toBe(true)
+    clock += 5 * 60_000 + 1
+    answers.push({ approved: true, rememberPeer: true })
+    expect((await ask('me@example.com')).approved).toBe(true)
+    expect((await ask('me@example.com')).approved).toBe(true)
     expect(requestApproval).toHaveBeenCalledTimes(2)
 
-    ctx.toolGate.markExternalTurnActive('sess-2', {
-      login: 'unlisted@example.com',
-      verifiedBy: 'tailscale-whois'
-    })
-    requestApproval.mockResolvedValueOnce({ approved: false })
-    const unlistedRes = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-2',
-      toolName: 'bash_exec'
-    })
-    expect(unlistedRes.allowed).toBe(false)
-    expect(requestApproval).toHaveBeenCalledTimes(3)
-
-    // Clearing the external turn restores local owner execution.
-    ctx.toolGate.clearExternalTurn('sess-2')
-    const afterClear = await ctx.toolGate.evaluateToolExecution({
-      sessionId: 'sess-2',
-      toolName: 'bash_exec'
-    })
-    expect(afterClear.allowed).toBe(true)
-
-    // Audit JSONL records exist and cap preview length.
-    const lines = readFileSync(ctx.audit.filePath, 'utf8')
-      .trim()
-      .split('\n')
-      .map((line) => {
-        const parsed: unknown = JSON.parse(line)
-        if (!isRecord(parsed)) {
-          throw new Error('audit line was not an object')
-        }
-        return parsed
-      })
-    expect(lines.length).toBeGreaterThanOrEqual(4)
+    // Nobody to ask means no.
+    const headless = await createPeerMessagingSecurityContext({ userDataPath: makeTempDir() })
     expect(
-      lines.some((entry) => entry.direction === 'tool_gate' && entry.decision === 'denied')
-    ).toBe(true)
+      (
+        await approveExternalPeerInjection(headless, {
+          sessionId: 'sess-1',
+          sessionTitle: 'Game',
+          text: 'hi',
+          attachmentCount: 0,
+          sender: { login: 'peer@example.com' }
+        })
+      ).approved
+    ).toBe(false)
   })
 
   it('caps peer-audit.jsonl messagePreview to 160 chars and fails safely without throwing', async () => {
@@ -259,7 +250,7 @@ describe('SessionToolPolicyGate & PeerAuditLog', () => {
     const audit = new PeerAuditLog(dir)
     const entry = await audit.record({
       direction: 'outbound',
-      peerLogin: 'brother@example.com',
+      peerLogin: 'friend@example.com',
       decision: 'allowed',
       attachmentNames: ['demo.mp4'],
       messagePreview: `${'x'.repeat(250)}\nsecond line`
@@ -271,27 +262,7 @@ describe('SessionToolPolicyGate & PeerAuditLog', () => {
     if (!isRecord(saved)) {
       throw new Error('audit entry was not an object')
     }
-    expect(saved.peerLogin).toBe('brother@example.com')
+    expect(saved.peerLogin).toBe('friend@example.com')
     expect(saved.attachmentNames).toEqual(['demo.mp4'])
-  })
-
-  it('denies mutating tool calls fail-closed when no approval callback is configured', async () => {
-    const dir = makeTempDir()
-    const policy = new PeerMessagingPolicyStore({
-      userDataPath: dir,
-      initial: { toolGateMode: 'prompt_on_external_turn' },
-      env: {}
-    })
-    const gate = new SessionToolPolicyGate(policy, { requestApproval: null })
-    gate.markExternalTurnActive('sess-headless', {
-      login: 'peer@example.com',
-      verifiedBy: 'tailscale-whois'
-    })
-    const res = await gate.evaluateToolExecution({
-      sessionId: 'sess-headless',
-      toolName: 'terminal_exec'
-    })
-    expect(res.allowed).toBe(false)
-    expect(res.reason).toBe('approval-unavailable')
   })
 })

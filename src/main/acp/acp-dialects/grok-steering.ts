@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { lazyZodSchema } from '../../../shared/schema/lazy-zod-schema'
-import type { AcpSteeringExtension } from './acp-dialect'
+import type { AcpSessionSteering, AcpSteeringOutcome } from './acp-steering-dialect'
 
 const interjectResponseSchema = lazyZodSchema(() =>
   z.union([
@@ -17,47 +17,41 @@ const interjectResponseSchema = lazyZodSchema(() =>
 const INTERJECT_ACCEPTED_STATUSES = new Set(['queued', 'injected', 'accepted'])
 const INTERJECT_REFUSED_STATUSES = new Set(['refused', 'rejected', 'failed'])
 
-export const grokSteeringExtension: AcpSteeringExtension = {
-  probe: {
-    method: '_x.ai/interject',
-    params: {},
-    lacksRoute: (error) => error.code === -32601
-  },
-  request: (sessionId, send) => {
-    const text = send.prompt
+/** Undefined when the reply proves nothing. */
+export function grokInterjectOutcome(reply: unknown): AcpSteeringOutcome | undefined {
+  const parsed = interjectResponseSchema.safeParse(reply)
+  if (!parsed.success) {
+    return undefined
+  }
+  const { result } = parsed.data
+  if (!result || result.refusal) {
+    return 'failed'
+  }
+  if (INTERJECT_ACCEPTED_STATUSES.has(result.status)) {
+    return 'injected'
+  }
+  return INTERJECT_REFUSED_STATUSES.has(result.status) ? 'failed' : undefined
+}
+
+// Releases without `_x.ai/interject` answer method-not-found, which holds the send for the turn's end.
+export const GROK_SESSION_STEERING: AcpSessionSteering = {
+  supported: () => true,
+  steer: async (connection, sessionId, { prompt, clientMessageId }) => {
+    const text = prompt
       .flatMap((block) => (block.type === 'text' ? [block.text] : []))
       .join('\n')
       .trim()
-    // Grok rejects empty interjections; queue non-text prompts for the next session/prompt.
+    // Grok rejects empty interjections; a prompt without text waits for the next session/prompt.
     if (!text) {
-      return null
+      return 'failed'
     }
-    return {
-      method: '_x.ai/interject',
-      params: {
+    return grokInterjectOutcome(
+      await connection.requestExtension('_x.ai/interject', {
         sessionId,
         text,
-        interjectionId: send.clientMessageId,
-        content: send.prompt
-      }
-    }
-  },
-  response: (value) => {
-    const parsed = interjectResponseSchema.safeParse(value)
-    if (!parsed.success) {
-      return undefined
-    }
-    const { result } = parsed.data
-    if (!result || result.refusal) {
-      return 'failed'
-    }
-    if (INTERJECT_ACCEPTED_STATUSES.has(result.status)) {
-      return 'injected'
-    }
-    if (INTERJECT_REFUSED_STATUSES.has(result.status)) {
-      return 'failed'
-    }
-    return undefined
-  },
-  isUnsupportedError: (error) => error.code === -32601
+        interjectionId: clientMessageId,
+        content: prompt
+      })
+    )
+  }
 }

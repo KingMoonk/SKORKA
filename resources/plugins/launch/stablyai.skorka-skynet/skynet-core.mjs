@@ -558,7 +558,8 @@ export function createSkynetApp(port) {
 
       const targetSessionId = text(record.targetSessionId, 256).trim()
       let delivery = text(record.delivery, 32) || 'inbox'
-      if (targetSessionId && delivery !== 'steered' && delivery !== 'queued') {
+      // 'refused' is the host's answer (the owner said no), so only an untried message is delivered here.
+      if (targetSessionId && delivery === 'inbox') {
         const delivered = await port.hostCall('sessions.deliverExternal', {
           sessionId: targetSessionId,
           text: text(record.text, 65_536) || '(attachment)',

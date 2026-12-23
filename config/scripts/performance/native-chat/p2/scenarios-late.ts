@@ -76,6 +76,7 @@ async function rendererPrivateMb(h: Harness): Promise<number | null> {
 
 export async function runMemory(h: Harness): Promise<ScenarioResult> {
   const sessionId = await freshChat(h, h.worktreeIds[0])
+  const privateBeforeSoak = await rendererPrivateMb(h)
   const growth: number[] = []
   let latestHeap: number | null = null
   let latestPrivate: number | null = null
@@ -105,7 +106,13 @@ export async function runMemory(h: Harness): Promise<ScenarioResult> {
   const metrics = {
     growthMbMax: growthSummary?.max ?? null,
     jsHeapMb: latestHeap === null ? null : latestHeap / (1024 * 1024),
-    privateMb: latestPrivate
+    privateMb: latestPrivate,
+    // Splits the chat window's resting size from what three 1 MB turns add to it.
+    privateMbBeforeSoak: privateBeforeSoak,
+    privateMbAddedBySoak:
+      privateBeforeSoak === null || latestPrivate === null
+        ? null
+        : latestPrivate - privateBeforeSoak
   }
   return {
     id: 's5-memory',

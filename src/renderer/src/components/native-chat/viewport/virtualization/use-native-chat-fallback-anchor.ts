@@ -1,40 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Virtualizer } from '@tanstack/react-virtual'
-import { nativeChatSlotKey } from '../../conversation/slots/native-chat-transcript-slot-selection'
-import type { NativeChatTranscriptSlot } from '../../conversation/slots/native-chat-transcript-slots'
+import { useLayoutEffect, useRef } from 'react'
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual'
 import { UNSEEN_SCROLL_PX } from './use-native-chat-scroll-margin'
-
-function sameKeyList(left: readonly string[], right: readonly string[]): boolean {
-  if (left === right) {
-    return true
-  }
-  if (left.length !== right.length) {
-    return false
-  }
-  for (let index = 0; index < left.length; index += 1) {
-    if (left[index] !== right[index]) {
-      return false
-    }
-  }
-  return true
-}
-
-/** A new slot array with the same keys keeps one key list, so the virtualizer does not rebuild geometry. */
-export function useStableSlotKeys(
-  keySlots: readonly NativeChatTranscriptSlot[]
-): readonly string[] {
-  const mapped = useMemo(() => keySlots.map(nativeChatSlotKey), [keySlots])
-  const [stable, setStable] = useState(mapped)
-  if (sameKeyList(stable, mapped)) {
-    return stable
-  }
-  setStable(mapped)
-  return mapped
-}
 
 type DrawnRows = {
   keys: readonly string[]
-  rows: readonly { key: string; start: number }[]
+  rows: readonly VirtualItem[]
   offset: number | null
 }
 
@@ -58,21 +28,21 @@ function fallbackAnchorOffset(
   const drawnOffset = previous.offset
   const top =
     drawnOffset === null ? undefined : previous.rows.findLast((row) => row.start <= drawnOffset)
-  if (
-    !top ||
-    keys.includes(top.key) ||
-    top !== previous.rows.findLast((row) => row.start <= renderOffset)
-  ) {
+  if (!top) {
+    return null
+  }
+  const topKey = String(top.key)
+  if (keys.includes(topKey) || top !== previous.rows.findLast((row) => row.start <= renderOffset)) {
     return null
   }
   const listed = new Set(keys)
-  const topIndex = previous.keys.indexOf(top.key)
+  const topIndex = previous.keys.indexOf(topKey)
   const survivor = previous.keys.find((key, index) => index > topIndex && listed.has(key))
   if (survivor === undefined) {
     return null
   }
   const survivorIndex = keys.indexOf(survivor)
-  const drawnStart = previous.rows.find((row) => row.key === survivor)?.start
+  const drawnStart = previous.rows.find((row) => String(row.key) === survivor)?.start
   const viewportOffset = drawnStart === undefined ? viewportHeight : drawnStart - renderOffset
   // Materialize the new layout before reading its measurements.
   virtualizer.getTotalSize()
@@ -143,9 +113,7 @@ export function useNativeChatFallbackAnchor({
     }
     drawnRef.current = {
       keys: itemKeys,
-      rows: virtualizer
-        .getVirtualItems()
-        .map((item) => ({ key: String(item.key), start: item.start })),
+      rows: virtualizer.getVirtualItems(),
       offset: currentOffset
     }
   }, [endAlign, isAlignPending, isVisible, itemKeys, renderOffset, scrollRef, virtualizer])

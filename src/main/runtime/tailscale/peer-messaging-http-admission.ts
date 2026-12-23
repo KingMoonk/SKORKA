@@ -6,8 +6,10 @@ import {
 } from '../../../shared/remote-runtime/transport'
 import type {
   PeerApprovalCallback,
+  PeerApprovalThrottle,
   PeerAuditLog,
-  PeerMessagingPolicyStore
+  PeerMessagingPolicyStore,
+  ThrottledPeerApprovalDecision
 } from '../../security/peer-messaging'
 import { getActiveTailscaleTransport } from './active-tailscale-transport'
 
@@ -30,6 +32,7 @@ export type PeerHttpAdmissionDeps = {
     remotePort: number
   ) => Promise<TailnetAdmissionIdentity | null>
   requestApproval?: PeerApprovalCallback | null
+  approvals?: PeerApprovalThrottle
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -262,42 +265,40 @@ async function enforcePeerPolicy(
 ): Promise<
   { ok: true; sender: AdmittedPeerSender } | { ok: false; status: number; reason: string }
 > {
-  if (
-    deps.policy.isPeerAllowlisted({
-      userLogin: sender.login,
-      tags: sender.tags,
-      isSelfOwner: sender.isSelfOwner
-    })
-  ) {
+  const peer = { userLogin: sender.login, tags: sender.tags, isSelfOwner: sender.isSelfOwner }
+  if (deps.policy.isPeerAllowlisted(peer)) {
     return { ok: true, sender }
   }
 
-  const mode = deps.policy.getConfig().inboundMode
-  if (mode === 'approve_unlisted' && deps.requestApproval) {
-    const decision = await deps.requestApproval({
-      kind: 'peer_inbound',
+  const requestApproval =
+    deps.policy.getConfig().inboundMode === 'approve_unlisted' ? deps.requestApproval : null
+  if (requestApproval) {
+    const request = {
+      kind: 'peer_inbound' as const,
       peerLogin: sender.login,
       peerDisplayName: sender.displayName,
       peerDnsName: sender.dnsName,
       peerNodeId: sender.nodeId,
       summary: `Allow inbound peer message from ${sender.login}${sender.dnsName ? ` (${sender.dnsName})` : ''}?`,
       allowRemember: true
-    })
+    }
+    const decision: ThrottledPeerApprovalDecision = deps.approvals
+      ? await deps.approvals.ask(request, requestApproval)
+      : await requestApproval(request)
+    if (decision.throttled) {
+      // Not written to the audit file: a refused sender could otherwise fill the disk by retrying.
+      return {
+        ok: false,
+        status: 429,
+        reason: 'an approval for this sender is open or was refused'
+      }
+    }
     if (decision.approved) {
       if (decision.rememberPeer) {
         await deps.policy.rememberPeer(sender.login)
       }
       return { ok: true, sender }
     }
-    await deps.audit.record({
-      direction: 'inbound',
-      peerLogin: sender.login,
-      peerNode: sender.nodeId,
-      peerDnsName: sender.dnsName,
-      decision: 'denied',
-      reason: 'unlisted-peer-approval-denied'
-    })
-    return { ok: false, status: 403, reason: 'sender was not approved' }
   }
 
   await deps.audit.record({
@@ -306,7 +307,11 @@ async function enforcePeerPolicy(
     peerNode: sender.nodeId,
     peerDnsName: sender.dnsName,
     decision: 'denied',
-    reason: 'sender-not-in-allowlist'
+    reason: requestApproval ? 'unlisted-peer-approval-denied' : 'sender-not-in-allowlist'
   })
-  return { ok: false, status: 403, reason: 'sender is not on the peer allowlist' }
+  return {
+    ok: false,
+    status: 403,
+    reason: requestApproval ? 'sender was not approved' : 'sender is not on the peer allowlist'
+  }
 }

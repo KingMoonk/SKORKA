@@ -34,6 +34,7 @@ async function createHandler(userDataPath: string): Promise<PeerMessagingHttpRou
     policy: peerSecurity.policy,
     rateLimiter: peerSecurity.rateLimiter,
     audit: peerSecurity.audit,
+    approvals: peerSecurity.approvals,
     requestApproval,
     deliverToSession: (input) =>
       deliverExternalToStructuredSession(
@@ -45,7 +46,8 @@ async function createHandler(userDataPath: string): Promise<PeerMessagingHttpRou
             login: input.sender.login,
             displayName: input.sender.displayName,
             nodeId: input.sender.nodeId,
-            dnsName: input.sender.dnsName
+            dnsName: input.sender.dnsName,
+            tags: input.sender.tags
           },
           verifiedBy: input.sender.verifiedBy,
           operationId: input.operationId

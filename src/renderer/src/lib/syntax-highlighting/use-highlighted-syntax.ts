@@ -63,40 +63,12 @@ function finishedKey(theme: SyntaxColorScheme, language: string, source: string)
   return `${theme}\n${language}\n${source}`
 }
 
-type LiveSyntaxSession = {
-  tokenize: (code: string, budgetMs: number) => SyntaxProgress
-}
-
-const livePrefixes = new WeakMap<LiveSyntaxSession, string>()
-
-function rememberLivePrefix(
-  session: LiveSyntaxSession,
-  source: string,
-  highlightedLength: number
-): void {
-  if (highlightedLength > 0) {
-    livePrefixes.set(session, source.slice(0, Math.min(64, highlightedLength)))
-  }
-}
-
-// Why: remember a fully colored block while it is mounted, and skip partial streams that would fill the cache.
-function rememberFinished(
-  theme: SyntaxColorScheme,
-  language: string,
-  source: string,
-  progress: SyntaxProgress | null
-): void {
-  if (!progress || progress.degraded || progress.highlightedLength < source.length) {
-    return
-  }
-  const key = finishedKey(theme, language, source)
-  if (finished.get(key) !== progress) {
-    finished.set(key, progress)
-  }
-}
-
 /** Tokens cover the highlighted prefix; code.slice(highlightedLength) stays plain until later renders. */
-export function useHighlightedSyntax(code: string, language: string): SyntaxProgress | null {
+export function useHighlightedSyntax(
+  code: string,
+  language: string,
+  streaming = false
+): SyntaxProgress | null {
   const theme = useSyntaxColorScheme()
   const source =
     code.length > MAX_HIGHLIGHTED_CODE_LENGTH ? code.slice(0, MAX_HIGHLIGHTED_CODE_LENGTH) : code
@@ -119,85 +91,70 @@ export function useHighlightedSyntax(code: string, language: string): SyntaxProg
     }
   }, [language, highlighter, source])
 
-  const session = useMemo<LiveSyntaxSession | null>(
-    () => (highlighter ? { tokenize: createIncrementalSyntaxTokenizer(highlighter, theme) } : null),
+  const tokenize = useMemo(
+    () => (highlighter ? createIncrementalSyntaxTokenizer(highlighter, theme) : null),
     [highlighter, theme]
   )
+  useEffect(
+    () => () => {
+      tokenize?.dispose()
+    },
+    [tokenize]
+  )
   // Short blocks finish here and paint in color at once; longer ones continue below.
-  const started = useMemo(() => {
-    const livePrefix = session ? (livePrefixes.get(session) ?? '') : ''
-    // Keep live SyntaxLine identities while streaming instead of swapping to a foreign cache hit at 50 KB.
-    const canKeepLiveLines =
-      session !== null && livePrefix.length > 0 && source.startsWith(livePrefix)
-    if (!canKeepLiveLines && finished.size > 0) {
-      const cached = finished.get(finishedKey(theme, language, source))
-      if (cached) {
-        if (session) {
-          livePrefixes.set(session, '')
-        }
-        return cached
-      }
-    }
-    if (!session) {
-      return null
-    }
-    const budgetMs = source.length > SYNC_HIGHLIGHT_LIMIT ? 0 : remainingRenderBudgetMs()
-    const initial = session.tokenize(source, budgetMs)
-    rememberLivePrefix(session, source, initial.highlightedLength)
-    if (source.length <= SYNC_HIGHLIGHT_LIMIT) {
-      rememberFinished(theme, language, source, initial)
-    }
-    return initial
-  }, [theme, language, source, session])
+  const started = useMemo(
+    () =>
+      finished.get(finishedKey(theme, language, source)) ??
+      (tokenize
+        ? tokenize(source, source.length > SYNC_HIGHLIGHT_LIMIT ? 0 : remainingRenderBudgetMs())
+        : null),
+    [theme, language, source, tokenize]
+  )
   const [continued, setContinued] = useState<{
     after: SyntaxProgress
     progress: SyntaxProgress
   } | null>(null)
   const progress = continued?.after === started ? continued.progress : started
-  const rememberedProgressRef = useRef<SyntaxProgress | null>(null)
-  useEffect(() => {
-    if (
-      source.length <= SYNC_HIGHLIGHT_LIMIT ||
-      !progress ||
-      progress.degraded ||
-      progress.highlightedLength < source.length ||
-      rememberedProgressRef.current === progress
-    ) {
-      return
-    }
-    if (code.length >= MAX_HIGHLIGHTED_CODE_LENGTH) {
-      rememberedProgressRef.current = progress
-      rememberFinished(theme, language, source, progress)
-      return
-    }
-    // Defer caching large blocks while streaming so partial prefixes do not thrash the cache on every frame.
-    const timer = setTimeout(() => {
-      rememberedProgressRef.current = progress
-      rememberFinished(theme, language, source, progress)
-    }, 250)
-    return () => clearTimeout(timer)
-  }, [code.length, theme, language, source, progress])
+  const alreadyComplete = Boolean(progress && progress.highlightedLength >= source.length)
 
   useEffect(() => {
-    if (!session || !started || started.highlightedLength >= source.length) {
+    if (!tokenize || !started || alreadyComplete) {
       return
     }
     return scheduleSyntaxHighlighting((budgetMs) => {
-      const next = session.tokenize(source, budgetMs)
-      rememberLivePrefix(session, source, next.highlightedLength)
-      setContinued({ after: started, progress: next })
+      const next = tokenize(source, budgetMs)
+      setContinued((prev) =>
+        prev && prev.after === started && prev.progress.highlightedLength >= next.highlightedLength
+          ? prev
+          : { after: started, progress: next }
+      )
       return next.highlightedLength >= source.length
     })
-  }, [source, started, session])
+  }, [source, started, tokenize, alreadyComplete])
+
+  // Release LiveTokenizer grammar state once a static/closed block finishes, while preserving rendered lines for edits.
+  useEffect(() => {
+    if (!streaming && alreadyComplete && progress) {
+      tokenize?.releaseState(source, progress)
+    }
+  }, [streaming, alreadyComplete, progress, source, tokenize])
 
   const latest = useRef({ theme, language, source, progress })
   useEffect(() => {
     latest.current = { theme, language, source, progress }
   })
+  // Why: remembered on unmount, not on every streamed chunk, which would fill the cache with prefixes.
   useEffect(
     () => () => {
       const last = latest.current
-      rememberFinished(last.theme, last.language, last.source, last.progress)
+      // A degraded block may only have lost its grammar mid-stream, so it is colored afresh next time.
+      if (
+        last.progress &&
+        !last.progress.degraded &&
+        last.progress.highlightedLength >= last.source.length
+      ) {
+        finished.set(finishedKey(last.theme, last.language, last.source), last.progress)
+      }
     },
     []
   )

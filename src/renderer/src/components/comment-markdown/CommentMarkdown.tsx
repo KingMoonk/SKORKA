@@ -18,8 +18,8 @@ import {
 } from '../../../../shared/markdown/comment-markdown-remark-plugins'
 import { remarkChatMath } from '../../../../shared/markdown/chat-markdown-math'
 import { copyChatMathSelection } from './chat-markdown-math-selection'
+import { remarkPlainParagraph } from './remark-plain-paragraph'
 import rehypeSanitize, { type Options as SanitizeSchema } from 'rehype-sanitize'
-import remend from 'remend'
 import { cn } from '@/lib/class-names'
 import {
   selectCommentMarkdownComponents,
@@ -45,7 +45,6 @@ import {
   useMarkdownBlocks,
   markdownBlockContent,
   blockHasFileLinkCandidate,
-  isOpenFencedCodeBlock,
   readFileLinkExistsForFile
 } from './comment-markdown-block-pipeline'
 import {
@@ -67,12 +66,13 @@ const commentMarkdownFileUriUrlTransform: UrlTransform = (value, key, node) => {
 const NOOP_FILE_LINK_EXISTS: FileLinkExists = () => false
 
 function remarkNativeChatFileLinks(
-  windowsHost: boolean
+  windowsHost: boolean,
+  rootName: string | undefined
 ): () => (tree: Parameters<typeof linkNativeChatFilePaths>[0], file?: VFile) => void {
   return () => (tree, file) => {
     const exists = readFileLinkExistsForFile(file)
     if (exists) {
-      linkNativeChatFilePaths(tree, exists, windowsHost)
+      linkNativeChatFilePaths(tree, exists, windowsHost, rootName)
     }
   }
 }
@@ -130,6 +130,8 @@ type CommentMarkdownProps = React.ComponentPropsWithoutRef<'div'> & {
   fileLinkExists?: FileLinkExists
   /** Detected file paths are read as Windows paths; POSIX when unset. */
   fileLinkWindowsHost?: boolean
+  /** The folder name detected relative paths resolve from. */
+  fileLinkRootName?: string
   expandImages?: boolean
   renderCodeBlock?: DocumentCodeBlockRenderer
   renderMermaid?: boolean
@@ -167,6 +169,7 @@ const CommentMarkdown = React.memo(
       allowFileUriLinks = false,
       fileLinkExists,
       fileLinkWindowsHost = false,
+      fileLinkRootName,
       expandImages = false,
       renderCodeBlock,
       renderMermaid = true,
@@ -221,20 +224,33 @@ const CommentMarkdown = React.memo(
           : rehypePlugins,
       [extension, trackCodeFences]
     )
-    const activeRemarkPlugins = React.useMemo(() => {
+    const activeRemarkPlugins = React.useMemo<RemarkPlugins>(() => {
       const htmlPlugins = unknownHtmlAsText ? unknownHtmlAsTextRemarkPlugins : remarkPlugins
       const basePlugins = singleTildeStrikethrough
         ? htmlPlugins
         : [...htmlPlugins, doubleTildeStrikethrough]
-      const plugins = [...basePlugins, remarkNativeChatFileLinks(fileLinkWindowsHost)]
+      // The lookup arrives per block render, so a changed lookup keeps this list and every parsed tree.
+      const plugins = [
+        ...basePlugins,
+        remarkNativeChatFileLinks(fileLinkWindowsHost, fileLinkRootName)
+      ]
       const withMath: RemarkPlugins = math ? [...plugins, remarkChatMath] : plugins
       const withFences = trackCodeFences ? [...withMath, remarkMarkdownClosingFence] : withMath
       const withExtension = extension ? [...withFences, ...extension.remarkPlugins] : withFences
-      return githubRepo || linkQualifiedGitHubReferences
-        ? [...withExtension, remarkGitHubReferences(githubRepo ?? null)]
-        : withExtension
+      const withReferences =
+        githubRepo || linkQualifiedGitHubReferences
+          ? [...withExtension, remarkGitHubReferences(githubRepo ?? null)]
+          : withExtension
+      if (extension?.remarkPlugins.length && !extension.extraFlowSyntaxMarkers) {
+        return withReferences
+      }
+      return [
+        ...withReferences,
+        [remarkPlainParagraph, { markers: extension?.extraFlowSyntaxMarkers }]
+      ]
     }, [
       extension,
+      fileLinkRootName,
       fileLinkWindowsHost,
       githubRepo,
       linkQualifiedGitHubReferences,
@@ -244,7 +260,7 @@ const CommentMarkdown = React.memo(
       unknownHtmlAsText
     ])
     const deferredFileLinkExists = React.useDeferredValue(fileLinkExists)
-    const blocks = useMarkdownBlocks(
+    const { blocks, repaired } = useMarkdownBlocks(
       content,
       growing,
       math,
@@ -291,8 +307,8 @@ const CommentMarkdown = React.memo(
                   fadeFrom !== undefined && (fadeFrom < blockEnd || held)
                     ? Math.min(block.text.length, Math.max(0, fadeFrom - block.start))
                     : undefined
-                const authored = markdownBlockContent(block)
                 const isLastBlock = index === blocks.length - 1
+                const displayed = repaired && isLastBlock ? repaired : block
                 const blockFileLinkExists = !fileLinkExists
                   ? undefined
                   : isLastBlock
@@ -303,13 +319,13 @@ const CommentMarkdown = React.memo(
                 return (
                   <CommentMarkdownBlockLineContext.Provider key={block.start} value={block.line}>
                     <MemoizedMarkdown
-                      block={block.tree ? block : undefined}
+                      block={displayed.tree ? displayed : undefined}
                       remarkPlugins={activeRemarkPlugins}
                       rehypePlugins={activeRehypePlugins}
                       fileLinkExists={blockFileLinkExists}
                       math={math}
                       fadeFrom={blockFadeFrom}
-                      fadeSettled={!held && !isLastBlock}
+                      fadeSettled={!held && index < blocks.length - 1}
                       fadeBase={block.start}
                       authoredCodeFenceSource={trackCodeFences ? block.text : undefined}
                       {...(held
@@ -325,12 +341,7 @@ const CommentMarkdown = React.memo(
                           : commentMarkdownUrlTransform
                       }
                     >
-                      {growing && isLastBlock && !block.literalMath && !isOpenFencedCodeBlock(block)
-                        ? remend(authored, {
-                            linkMode: 'text-only',
-                            ...(math ? { katex: false, inlineKatex: false } : {})
-                          })
-                        : authored}
+                      {markdownBlockContent(displayed)}
                     </MemoizedMarkdown>
                   </CommentMarkdownBlockLineContext.Provider>
                 )

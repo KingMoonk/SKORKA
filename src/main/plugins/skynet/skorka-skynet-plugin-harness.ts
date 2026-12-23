@@ -25,10 +25,10 @@ export const PLUGIN_ROOT = fileURLToPath(
 export const LAUNCH_ROOT = fileURLToPath(
   new URL('../../../../resources/plugins/launch/', import.meta.url)
 )
-export const CHRIS = 'chris@tailnet'
-export const BROTHER = 'brother@tailnet'
-export const CHRIS_IP = '100.64.0.10'
-export const BROTHER_IP = '100.64.0.20'
+export const OWNER = 'owner@tailnet'
+export const FRIEND = 'friend@tailnet'
+export const OWNER_IP = '100.64.0.10'
+export const FRIEND_IP = '100.64.0.20'
 export const TOKEN = 'skynet-e2e-token'
 export const CAPABILITIES = [
   'tailnet:read',
