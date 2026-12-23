@@ -7,59 +7,6 @@ import CommentMarkdown, { type CommentMarkdownExtension } from './CommentMarkdow
 afterEach(cleanup)
 
 describe('CommentMarkdown streaming pipeline', () => {
-  it('avoids remend double-parse on open fences and growing inline blocks', () => {
-    let parseCalls = 0
-    const countParsesExtension: CommentMarkdownExtension = {
-      remarkPlugins: [
-        function countParse(this: Processor) {
-          const original = this.parser
-          if (!original) {
-            return
-          }
-          this.parser = (value, file) => {
-            parseCalls += 1
-            return original(value, file)
-          }
-        }
-      ],
-      extraFlowSyntaxMarkers: [],
-      sanitizeAttributes: {},
-      components: {}
-    }
-
-    // Growing non-code paragraph mutated by remend (`**bold` -> `**bold**`): 1 parse per step.
-    const view = render(
-      <CommentMarkdown content="Hello **bol" growing extension={countParsesExtension} />
-    )
-    expect(view.container.querySelector('strong')?.textContent).toBe('bol')
-    expect(parseCalls).toBe(1)
-
-    parseCalls = 0
-    view.rerender(
-      <CommentMarkdown content="Hello **bold" growing extension={countParsesExtension} />
-    )
-    expect(view.container.querySelector('strong')?.textContent).toBe('bold')
-    expect(parseCalls).toBe(1)
-
-    // Open fenced code block: initial parse on opening fence, then 0 remarkParse calls on appends
-    // (including trailing single space that remend would otherwise mutate).
-    const base = 'Hello **bold**\n\n```ts\nconst a = 1\n'
-    view.rerender(<CommentMarkdown content={base} growing extension={countParsesExtension} />)
-    parseCalls = 0
-
-    view.rerender(
-      <CommentMarkdown
-        content={`${base}const b = "**unclosed `}
-        growing
-        extension={countParsesExtension}
-      />
-    )
-    expect(parseCalls).toBe(0)
-    expect(view.container.querySelector('pre code')?.textContent).toContain(
-      'const b = "**unclosed '
-    )
-  })
-
   it('preserves settled blocks across stream end and file-link updates, re-evaluating only candidate blocks', () => {
     const parseSources: string[] = []
     const transformedTexts: string[] = []

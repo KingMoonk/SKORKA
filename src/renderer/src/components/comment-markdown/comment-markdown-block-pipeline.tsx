@@ -1,5 +1,6 @@
-import React from 'react'
 import type { Nodes, Root } from 'mdast'
+import React from 'react'
+import remend from 'remend'
 import Markdown from 'react-markdown'
 import { unified, type Processor } from 'unified'
 import type { VFile } from 'vfile'
@@ -13,6 +14,7 @@ import {
   createClosingFenceCheck
 } from './comment-markdown-code-fence'
 import {
+  repairStreamingBlock,
   splitMarkdownTopLevelBlocks,
   type HtmlRendersAsText,
   type MarkdownBlock,
@@ -25,10 +27,7 @@ type RehypePlugins = NonNullable<React.ComponentProps<typeof Markdown>['rehypePl
 const fileLinkExistsByFile = new WeakMap<VFile, FileLinkExists>()
 const fileLinkCandidateByTree = new WeakMap<Root, boolean>()
 
-const INLINE_BLOCK_STARTER = /^ {0,3}[`~#>*+\-_=|<[0-9]/
-const UNSAFE_INLINE_DELTA = /[\r\n<>]/
-const UNSAFE_INLINE_MATH_DELTA = /[\r\n<>$\\]/
-
+/** Passed per render through the file, so a new lookup does not rebuild the parser or its cached trees. */
 export function readFileLinkExistsForFile(file: VFile | undefined): FileLinkExists | undefined {
   return file ? fileLinkExistsByFile.get(file) : undefined
 }
@@ -40,25 +39,6 @@ export function isOpenFencedCodeBlock(block: MarkdownBlock): boolean {
   }
   const start = child.position?.start.offset ?? 0
   return /^(?:`{3,}|~{3,})/.test(block.text.slice(start, start + 4))
-}
-
-function isSafeInlineLine(line: string, math: boolean): boolean {
-  return (
-    line.trim().length > 0 &&
-    !(math ? UNSAFE_INLINE_MATH_DELTA : UNSAFE_INLINE_DELTA).test(line) &&
-    !INLINE_BLOCK_STARTER.test(line)
-  )
-}
-
-function isInlineSafeBlock(block: MarkdownBlock | undefined, math: boolean): boolean {
-  if (!block || block.literalMath || block.tree?.children[0]?.type !== 'paragraph') {
-    return false
-  }
-  if (/^ {0,3}\[/.test(block.text)) {
-    return false
-  }
-  const lastBreak = Math.max(block.text.lastIndexOf('\n'), block.text.lastIndexOf('\r'))
-  return isSafeInlineLine(lastBreak === -1 ? block.text : block.text.slice(lastBreak + 1), math)
 }
 
 function treeHasFileLinkCandidate(node: Nodes): boolean {
@@ -93,6 +73,7 @@ export function blockHasFileLinkCandidate(block: MarkdownBlock): boolean {
   return /[\\/`]/.test(block.text)
 }
 
+// A code block's value is its bulk; copying only the node avoids cloning the whole string per render.
 function cloneBlockTree(tree: Root): Root {
   if (tree.children.length === 1 && tree.children[0]?.type === 'code') {
     const code = tree.children[0]
@@ -256,13 +237,41 @@ export function useMarkdownBlocks(
   plugins: RemarkPlugins,
   extension?: CommentMarkdownExtension,
   rendersAsText?: HtmlRendersAsText
-): readonly MarkdownBlock[] {
+) {
   const parser = React.useMemo(() => unified().use(remarkParse).use(plugins), [plugins])
+  const blocks = useBlockSplit(content, growing, math, parser, extension, rendersAsText)
+  const last = blocks.at(-1)
+  // Keep the authored block for the next split and for fade and fence offsets.
+  const repaired = React.useMemo(() => {
+    // An open fence holds only code, so there is no inline formatting to repair.
+    if (!growing || !last || last.literalMath || isOpenFencedCodeBlock(last)) {
+      return
+    }
+    const text = remend(last.text, {
+      linkMode: 'text-only',
+      ...(math ? { katex: false, inlineKatex: false } : {})
+    })
+    if (text === last.text) {
+      return
+    }
+    const tree = repairStreamingBlock(last, content, text, (part) => parser.parse(part))
+    return { ...last, text, tree }
+  }, [last, content, growing, math, parser])
+  return { blocks, repaired }
+}
+
+function useBlockSplit(
+  content: string,
+  growing: boolean,
+  math: boolean,
+  parser: { parse(source: string): Root },
+  extension?: CommentMarkdownExtension,
+  rendersAsText?: HtmlRendersAsText
+): readonly MarkdownBlock[] {
   const [state, setState] = React.useState<{
     parser: typeof parser
     rendersAsText?: HtmlRendersAsText
     split: MarkdownBlockSplit
-    inlineSafe: boolean
   } | null>(null)
   // Cuts made while some HTML rendered as text do not hold once it is raw.
   const kept = state?.rendersAsText === rendersAsText ? state : null
@@ -271,7 +280,7 @@ export function useMarkdownBlocks(
       ...kept.split,
       blocks: kept.split.blocks.map(({ tree: _tree, closedFence: _closedFence, ...block }) => block)
     }
-    setState({ parser, rendersAsText, split, inlineSafe: false })
+    setState({ parser, rendersAsText, split })
     return split.blocks
   }
   const previous = kept?.split ?? null
@@ -283,67 +292,15 @@ export function useMarkdownBlocks(
   }
   const markers = extension?.extraFlowSyntaxMarkers
   const knownGrammar = !extension?.remarkPlugins.length || markers !== undefined
-  const canReuse = (tail: string): boolean =>
-    !content.includes('\uFEFF') && !markers?.some((marker) => tail.includes(marker))
-  // Skip split-time parsing on safe inline prose appends so remend-mutated blocks parse once.
-  if (growing && knownGrammar) {
-    if (previous === null && isSafeInlineLine(content, math) && canReuse(content)) {
-      const split: MarkdownBlockSplit = {
-        source: content,
-        blocks: [
-          {
-            start: 0,
-            line: 1,
-            text: content,
-            ...(math ? { literalMath: false, end: content.length } : {})
-          }
-        ],
-        whole: false
-      }
-      setState({ parser, rendersAsText, split, inlineSafe: true })
-      return split.blocks
-    }
-    const last = previous && !previous.whole ? previous.blocks.at(-1) : undefined
-    if (
-      kept?.inlineSafe &&
-      previous &&
-      last &&
-      content.length > previous.source.length &&
-      content.slice(0, previous.source.length) === previous.source
-    ) {
-      const delta = content.slice(previous.source.length)
-      if (!(math ? UNSAFE_INLINE_MATH_DELTA : UNSAFE_INLINE_DELTA).test(delta) && canReuse(delta)) {
-        const text = last.start === 0 ? content : content.slice(last.start)
-        const nextBlock: MarkdownBlock = {
-          start: last.start,
-          line: last.line,
-          text,
-          ...(math ? { literalMath: false, end: last.start + text.length } : {})
-        }
-        const split: MarkdownBlockSplit = {
-          source: content,
-          blocks: [...previous.blocks.slice(0, -1), nextBlock],
-          whole: false
-        }
-        setState({ parser, rendersAsText, split, inlineSafe: true })
-        return split.blocks
-      }
-    }
-  }
   const next = splitMarkdownTopLevelBlocks(
     content,
     previous,
     math,
     knownGrammar ? (source) => parser.parse(source) : undefined,
-    canReuse,
+    (tail) => !markers?.some((marker) => tail.includes(marker)),
     rendersAsText
   )
-  setState({
-    parser,
-    rendersAsText,
-    split: next,
-    inlineSafe: !next.whole && isInlineSafeBlock(next.blocks.at(-1), math)
-  })
+  setState({ parser, rendersAsText, split: next })
   return next.blocks
 }
 

@@ -83,9 +83,9 @@ type NativeChatRangeVirtualizer = {
   measurementsCache: readonly { start: number; end: number; size: number }[]
 }
 
-/** Pinned-set and tall-row scroll-bucket identity invalidate TanStack Virtual's cached mounted indexes as scrollOffset moves inside giant rows. */
+/** Tall-row scroll-bucket identity invalidates TanStack Virtual's cached mounted indexes as scrollOffset moves inside giant rows. */
 export function useNativeChatRangeExtractor(
-  pinned: ReadonlySet<number>,
+  extract: (range: NativeChatWindowRange, bounds?: NativeChatOverscanBounds) => number[],
   scrollRef: RefObject<HTMLDivElement | null>
 ): {
   rangeExtractor: (range: NativeChatWindowRange) => number[]
@@ -109,14 +109,10 @@ export function useNativeChatRangeExtractor(
   const rangeExtractor = useCallback(
     (range: NativeChatWindowRange) =>
       preserveScrollBucketIdentity(
-        nativeChatTranscriptRange(
-          range,
-          pinned,
-          nativeChatOverscanBoundsFromVirtualizer(virtualizerRef.current)
-        ),
+        extract(range, nativeChatOverscanBoundsFromVirtualizer(virtualizerRef.current)),
         scrollBucket
       ),
-    [pinned, scrollBucket]
+    [extract, scrollBucket]
   )
   return { rangeExtractor, virtualizerRef }
 }

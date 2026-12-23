@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   clearWindowsPathExecutableCache,
-  invalidateWindowsPathExecutableCache,
   resolveWindowsPathExecutable,
   resolveWindowsPathExecutableAsync,
-  resolveWindowsPathExecutableIfPresent
+  resolveWindowsPathExecutableDetailedAsync,
+  resolveWindowsPathExecutableIfPresentAsync
 } from './windows-path-executable'
 
 afterEach(() => {
@@ -87,141 +87,249 @@ describe('resolveWindowsPathExecutable', () => {
     ).toBe('C:\\Tools\\gh.exe')
   })
 
-  it('trusts a positive cache hit until TTL, then re-probes PATH precedence', () => {
+  it('revalidates positive cache precedence after TTL and invalidates removed binaries immediately', () => {
     const existing = new Set(['C:\\Second\\git.exe'])
     const isFile = vi.fn((p: string) => existing.has(p))
     const env = { PATH: 'C:\\First;C:\\Second', SystemRoot: 'C:\\Windows' }
     let now = 10_000
-    const options = { cache: true, now: () => now }
 
-    expect(resolveWindowsPathExecutable('git', env, 'win32', isFile, options)).toBe(
-      'C:\\Second\\git.exe'
-    )
+    expect(
+      resolveWindowsPathExecutable('git', env, 'win32', isFile, { cache: true, now: () => now })
+    ).toBe('C:\\Second\\git.exe')
 
-    // A higher-priority binary appearing inside the TTL does not force a re-probe.
+    // A higher-priority binary is added to an earlier PATH directory.
     existing.add('C:\\First\\git.exe')
-    now += 30_000
-    expect(resolveWindowsPathExecutable('git', env, 'win32', isFile, options)).toBe(
-      'C:\\Second\\git.exe'
-    )
+    now += 2_000
+    expect(
+      resolveWindowsPathExecutable('git', env, 'win32', isFile, { cache: true, now: () => now })
+    ).toBe('C:\\Second\\git.exe')
 
-    // Once the 60s TTL expires, the earlier PATH directory takes precedence.
-    now += 30_000
-    expect(resolveWindowsPathExecutable('git', env, 'win32', isFile, options)).toBe(
+    // Once TTL expires, earlier PATH directory takes precedence.
+    now += 4_000
+    expect(
+      resolveWindowsPathExecutable('git', env, 'win32', isFile, { cache: true, now: () => now })
+    ).toBe('C:\\First\\git.exe')
+
+    // If the cached binary disappears before TTL, it is invalidated immediately.
+    existing.delete('C:\\First\\git.exe')
+    now += 1_000
+    expect(
+      resolveWindowsPathExecutable('git', env, 'win32', isFile, { cache: true, now: () => now })
+    ).toBe('C:\\Second\\git.exe')
+  })
+})
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+const flushMacrotask = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe('resolveWindowsPathExecutableAsync', () => {
+  it('skips a stalled earlier PATH dir without blocking the event loop, resolves later entries, and self-heals', async () => {
+    const firstProbe = deferred<boolean>()
+    let stalled = true
+    const probed: string[] = []
+    const isFile = vi.fn(async (p: string) => {
+      probed.push(p)
+      if (p.startsWith('Z:\\Slow\\')) {
+        return stalled ? firstProbe.promise : p === 'Z:\\Slow\\git.exe'
+      }
+      return p === 'C:\\Second\\git.exe'
+    })
+    const env = { PATH: 'Z:\\Slow;C:\\Second', SystemRoot: 'C:\\Windows' }
+    const opts = { cache: true, probeTimeoutMs: 30 }
+
+    let ticks = 0
+    const tickTimer = setInterval(() => {
+      ticks += 1
+    }, 5)
+    try {
+      expect(
+        await resolveWindowsPathExecutableDetailedAsync('git', env, 'win32', isFile, opts)
+      ).toEqual({
+        resolved: 'C:\\Second\\git.exe',
+        timedOut: true
+      })
+      expect(ticks).toBeGreaterThan(0)
+    } finally {
+      clearInterval(tickTimer)
+    }
+
+    probed.length = 0
+    expect(
+      await resolveWindowsPathExecutableDetailedAsync('git', env, 'win32', isFile, opts)
+    ).toEqual({
+      resolved: 'C:\\Second\\git.exe',
+      timedOut: true
+    })
+    expect(probed.some((p) => p.startsWith('Z:\\Slow\\'))).toBe(false)
+
+    stalled = false
+    firstProbe.resolve(false)
+    await flushMacrotask()
+    expect(
+      await resolveWindowsPathExecutableDetailedAsync('git', env, 'win32', isFile, opts)
+    ).toEqual({
+      resolved: 'Z:\\Slow\\git.exe',
+      timedOut: false
+    })
+  })
+
+  it('lets a queued lookup use whichever probe slot opens first', async () => {
+    const first = deferred<boolean>()
+    const find = (dir: string, isFile: () => Promise<boolean>) =>
+      resolveWindowsPathExecutableIfPresentAsync('git.exe', { PATH: dir }, 'win32', isFile)
+
+    // The first probe cannot finish until the third runs in the second probe's slot.
+    const paths = await Promise.all([
+      find('C:\\First', () => first.promise),
+      find('C:\\Second', async () => true),
+      find('C:\\Third', async () => {
+        first.resolve(true)
+        return true
+      })
+    ])
+    expect(paths).toEqual(['C:\\First\\git.exe', 'C:\\Second\\git.exe', 'C:\\Third\\git.exe'])
+  })
+
+  it('caps unsettled stalled probes, bounds concurrent distinct-dir probes, and never negative-caches on timeout', async () => {
+    const gates: { resolve: (value: boolean) => void }[] = []
+    let active = 0
+    let peak = 0
+    let recover = false
+    const isFile = vi.fn(async (p: string) => {
+      if (recover) {
+        return p === 'C:\\Third\\git.exe'
+      }
+      active += 1
+      peak = Math.max(peak, active)
+      const gate = deferred<boolean>()
+      gates.push(gate)
+      const result = await gate.promise
+      active -= 1
+      return result
+    })
+
+    const burst = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        resolveWindowsPathExecutableDetailedAsync(
+          'git',
+          { PATH: `Z:\\Hung${i};C:\\Third`, SystemRoot: 'C:\\Windows' },
+          'win32',
+          isFile,
+          { cache: true, probeTimeoutMs: 25 }
+        )
+      )
+    )
+    expect(burst.every((r) => r.resolved === null && r.timedOut)).toBe(true)
+    expect(peak).toBeLessThanOrEqual(2)
+    expect(gates).toHaveLength(2)
+
+    // Release stalled probes; timeout must not have populated a negative cache entry.
+    recover = true
+    for (const gate of gates) {
+      gate.resolve(false)
+    }
+    await flushMacrotask()
+    expect(
+      await resolveWindowsPathExecutableIfPresentAsync(
+        'git',
+        { PATH: 'Z:\\Hung0;C:\\Third', SystemRoot: 'C:\\Windows' },
+        'win32',
+        isFile,
+        { cache: true, probeTimeoutMs: 25 }
+      )
+    ).toBe('C:\\Third\\git.exe')
+  })
+
+  it('retains warm cached.resolved within TTL when positive revalidation times out', async () => {
+    const stalledRevalidate = deferred<boolean>()
+    let stall = false
+    const isFile = vi.fn(async (p: string) =>
+      p === 'C:\\Git\\cmd\\git.exe' ? (stall ? stalledRevalidate.promise : true) : false
+    )
+    const env = { PATH: 'C:\\Git\\cmd', SystemRoot: 'C:\\Windows' }
+    let now = 5_000
+    const opts = { cache: true, now: () => now, probeTimeoutMs: 25 }
+
+    expect(
+      await resolveWindowsPathExecutableDetailedAsync('git', env, 'win32', isFile, opts)
+    ).toEqual({
+      resolved: 'C:\\Git\\cmd\\git.exe',
+      timedOut: false
+    })
+    stall = true
+    now += 1_000
+    expect(
+      await resolveWindowsPathExecutableDetailedAsync('git', env, 'win32', isFile, opts)
+    ).toEqual({
+      resolved: 'C:\\Git\\cmd\\git.exe',
+      timedOut: true
+    })
+    stalledRevalidate.resolve(true)
+  })
+
+  it('deduplicates concurrent in-flight async lookups and repeated normalized PATH entries', async () => {
+    const gate = deferred<boolean>()
+    const isFile = vi.fn(async (p: string) =>
+      p === 'C:\\Tools\\git.com' ? gate.promise : p === 'C:\\Tools\\git.exe'
+    )
+    const env = { PATH: 'C:\\Tools;c:\\tools\\;"C:\\Tools";C:\\Second', SystemRoot: 'C:\\Windows' }
+
+    const first = resolveWindowsPathExecutableAsync('git', env, 'win32', isFile, { cache: true })
+    const second = resolveWindowsPathExecutableAsync('git', env, 'win32', isFile, { cache: true })
+    gate.resolve(false)
+    expect(await Promise.all([first, second])).toEqual(['C:\\Tools\\git.exe', 'C:\\Tools\\git.exe'])
+    expect(isFile.mock.calls.map(([p]) => p)).toEqual(['C:\\Tools\\git.com', 'C:\\Tools\\git.exe'])
+  })
+
+  it('guards against stale async cache writes after clear or a newer sync write', async () => {
+    const env = { PATH: 'C:\\First;C:\\Second', SystemRoot: 'C:\\Windows' }
+    let now = 20_000
+    const opts = { cache: true, now: () => now }
+
+    const clearGate = deferred<boolean>()
+    const asyncSlow = resolveWindowsPathExecutableAsync(
+      'git',
+      env,
+      'win32',
+      async (p) => (p === 'C:\\First\\git.com' ? clearGate.promise : p === 'C:\\Second\\git.exe'),
+      opts
+    )
+    clearWindowsPathExecutableCache()
+    clearGate.resolve(false)
+    expect(await asyncSlow).toBe('C:\\Second\\git.exe')
+
+    const probeAfterClear = vi.fn((p: string) => p === 'C:\\First\\git.exe')
+    expect(resolveWindowsPathExecutable('git', env, 'win32', probeAfterClear, opts)).toBe(
       'C:\\First\\git.exe'
     )
-  })
+    expect(probeAfterClear).toHaveBeenCalled()
 
-  it('performs no isFile calls on a positive cache hit within TTL', () => {
-    const existing = new Set(['C:\\Tools\\git.exe'])
-    const isFile = vi.fn((p: string) => existing.has(p))
-    const env = { PATH: 'C:\\Tools', SystemRoot: 'C:\\Windows' }
-    let now = 1_000
-    const options = { cache: true, now: () => now }
-
-    expect(resolveWindowsPathExecutableIfPresent('git', env, 'win32', isFile, options)).toBe(
-      'C:\\Tools\\git.exe'
+    clearWindowsPathExecutableCache()
+    const syncRaceGate = deferred<boolean>()
+    const staleAsync = resolveWindowsPathExecutableAsync(
+      'git',
+      env,
+      'win32',
+      async (p) =>
+        p === 'C:\\First\\git.com' ? syncRaceGate.promise : p === 'C:\\Second\\git.exe',
+      opts
     )
-    const probed = isFile.mock.calls.length
-    expect(probed).toBeGreaterThan(0)
-
-    existing.delete('C:\\Tools\\git.exe')
-    now += 59_000
-    expect(resolveWindowsPathExecutableIfPresent('git', env, 'win32', isFile, options)).toBe(
-      'C:\\Tools\\git.exe'
-    )
-    expect(isFile.mock.calls.length).toBe(probed)
-  })
-
-  it('invalidateWindowsPathExecutableCache clears the entry and forces a re-probe', () => {
-    const existing = new Set(['C:\\Old\\git.exe'])
-    const isFile = vi.fn((p: string) => existing.has(p))
-    const ghIsFile = vi.fn(() => false)
-    const env = { PATH: 'C:\\Old;C:\\New', SystemRoot: 'C:\\Windows' }
-    let now = 5_000
-    const options = { cache: true, now: () => now }
-
-    expect(resolveWindowsPathExecutable('git', env, 'win32', isFile, options)).toBe(
-      'C:\\Old\\git.exe'
-    )
-    expect(resolveWindowsPathExecutable('gh', env, 'win32', ghIsFile, options)).toBe(
-      'C:\\Windows\\System32\\gh'
-    )
-    const gitProbed = isFile.mock.calls.length
-    const ghProbed = ghIsFile.mock.calls.length
+    expect(
+      resolveWindowsPathExecutable('git', env, 'win32', (p) => p === 'C:\\First\\git.exe', opts)
+    ).toBe('C:\\First\\git.exe')
+    syncRaceGate.resolve(false)
+    expect(await staleAsync).toBe('C:\\Second\\git.exe')
 
     now += 1_000
-    expect(resolveWindowsPathExecutable('git', env, 'win32', isFile, options)).toBe(
-      'C:\\Old\\git.exe'
-    )
-    expect(isFile.mock.calls.length).toBe(gitProbed)
-
-    existing.delete('C:\\Old\\git.exe')
-    existing.add('C:\\New\\git.exe')
-    invalidateWindowsPathExecutableCache('git')
-    expect(resolveWindowsPathExecutable('git', env, 'win32', isFile, options)).toBe(
-      'C:\\New\\git.exe'
-    )
-    expect(isFile.mock.calls.length).toBeGreaterThan(gitProbed)
-
-    // Invalidating git leaves an unrelated program's cache entry alone.
-    expect(resolveWindowsPathExecutable('gh', env, 'win32', ghIsFile, options)).toBe(
-      'C:\\Windows\\System32\\gh'
-    )
-    expect(ghIsFile.mock.calls.length).toBe(ghProbed)
-  })
-
-  it('coalesces concurrent async probes and resolves only after the probe settles', async () => {
-    let release: () => void = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const isFile = vi.fn(async (filePath: string) => {
-      if (filePath === 'C:\\Tools\\git.com') {
-        return false
-      }
-      if (filePath === 'C:\\Tools\\git.exe') {
-        await gate
-        return true
-      }
-      return false
-    })
-    const env = { PATH: 'C:\\Tools', SystemRoot: 'C:\\Windows' }
-    const options = { cache: true, now: () => 1_000 }
-    let settled = 0
-    const pending = Array.from({ length: 20 }, () =>
-      resolveWindowsPathExecutableAsync('git', env, 'win32', isFile, options).then((value) => {
-        settled += 1
-        return value
-      })
-    )
-
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(settled).toBe(0)
     expect(
-      isFile.mock.calls.filter(([filePath]) => filePath === 'C:\\Tools\\git.exe')
-    ).toHaveLength(1)
-
-    release()
-    const results = await Promise.all(pending)
-    expect(settled).toBe(20)
-    expect(new Set(results)).toEqual(new Set(['C:\\Tools\\git.exe']))
-    expect(
-      isFile.mock.calls.filter(([filePath]) => filePath === 'C:\\Tools\\git.exe')
-    ).toHaveLength(1)
-
-    isFile.mockClear()
-    await expect(
-      resolveWindowsPathExecutableAsync('git', env, 'win32', isFile, options)
-    ).resolves.toBe('C:\\Tools\\git.exe')
-    expect(isFile).not.toHaveBeenCalled()
-  })
-
-  it('does not probe asynchronously on non-win32', async () => {
-    const isFile = vi.fn(async () => true)
-    await expect(
-      resolveWindowsPathExecutableAsync('git', { PATH: '/usr/bin' }, 'darwin', isFile)
-    ).resolves.toBe('git')
-    expect(isFile).not.toHaveBeenCalled()
+      resolveWindowsPathExecutable('git', env, 'win32', (p) => p === 'C:\\First\\git.exe', opts)
+    ).toBe('C:\\First\\git.exe')
   })
 })

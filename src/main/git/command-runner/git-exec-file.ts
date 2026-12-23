@@ -1,4 +1,3 @@
-import { invalidateWindowsPathExecutableCache } from '@orca/process-host/windows-path-executable'
 import { isWslUncPath } from '../../../shared/file-access/wsl-paths'
 import { withGitSpan } from '../../observability/instrumentation'
 import {
@@ -17,7 +16,6 @@ import {
   isQuietGitControlFlowExit,
   disableDirectWslGitAfterSuccessfulFallback,
   invalidateMissingDirectWslGit,
-  isStaleHostGitBinaryError,
   resolveGitCommandAsync
 } from './host-routing/git-command-resolution'
 import { prepareWindowsHostGitEnvironment } from './host-routing/windows-host-git-environment'
@@ -45,19 +43,9 @@ import { runUnlessGitCwdKnownMissing } from './host-routing/missing-git-spawn-cw
 import { trackGitWorktreeMutation } from './git-worktree-mutation-state'
 import { trackGitRefMutation } from './git-ref-mutation-state'
 import { routeLocalGitOptions, runAdmittedWslGit } from './host-routing/local-git-runtime-route'
+import { throwIfWslStopTripped } from '../../wsl/filesystem/wsl-stop-tripwire-scope'
 import { gitRunsIn } from './host-routing/git-runs-in'
-
-const gitCaptureText = (value: string | Buffer): string =>
-  typeof value === 'string' ? value : value.toString('utf8')
-function capturedGitTextResult(
-  result: { stdout: string | Buffer; stderr: string | Buffer },
-  resolved: ResolvedCommand
-) {
-  return {
-    stdout: readCapturedGitString(gitCaptureText(result.stdout), resolved),
-    stderr: gitCaptureText(result.stderr)
-  }
-}
+import { assertWslBridgePathOnline } from '../../wsl/host-lifecycle/wsl-bridge-offline'
 
 async function gitExecFileAsyncUnlocked(
   args: string[],
@@ -82,15 +70,17 @@ async function gitExecFileAsyncUnlocked(
       if (readEnvironmentReady) {
         await readEnvironmentReady
       }
+      const commandClass = classifyGitCommand(args)
+      const readOnly = commandClass === 'read'
+      const disableOptionalLocks = options.optionalLocksDisabled ?? readOnly
       // Buffered reads always fence login rc output; only streaming (gitStreamStdout) must stay unfenced.
       // WSL command resolution forwards GIT_OPTIONAL_LOCKS from options.env into the guest command.
       let effectiveOptions =
-        options.optionalLocksDisabled && (options.wslDistro || isWslUncPath(options.cwd))
+        disableOptionalLocks && (options.wslDistro || isWslUncPath(options.cwd))
           ? { ...options, env: gitOptionalLocksDisabledEnv(options.env) }
           : options
       const hostPathBeforeEnvReady =
         process.platform === 'win32' ? (process.env.Path ?? process.env.PATH) : undefined
-      // Async lookup: sync statSync(git.exe) on this path blocked the Windows main thread.
       let resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
       const environmentReady = prepareWindowsHostGitEnvironment(
         resolved,
@@ -111,14 +101,14 @@ async function gitExecFileAsyncUnlocked(
         }
       }
       const isNetworkCommand =
-        effectiveOptions.useConfiguredSshCommandForNetwork || classifyGitCommand(args) === 'network'
+        effectiveOptions.useConfiguredSshCommandForNetwork || commandClass === 'network'
       const policy: {
         env?: NodeJS.ProcessEnv
         gitEnvRecipe?: GitEnvRecipe
         mode: Awaited<ReturnType<typeof buildNetworkSshPolicyEnv>>['mode']
       } = isNetworkCommand
         ? await buildNetworkSshPolicyEnv(effectiveOptions, args).then((networkPolicy) =>
-            effectiveOptions.optionalLocksDisabled
+            disableOptionalLocks
               ? { ...networkPolicy, env: gitOptionalLocksDisabledEnv(networkPolicy.env) }
               : networkPolicy
           )
@@ -126,12 +116,12 @@ async function gitExecFileAsyncUnlocked(
           ? {
               gitEnvRecipe: {
                 nonInteractive: true,
-                ...(effectiveOptions.optionalLocksDisabled ? { optionalLocksDisabled: true } : {})
+                ...(disableOptionalLocks ? { optionalLocksDisabled: true } : {})
               },
               mode: 'default'
             }
           : {
-              env: effectiveOptions.optionalLocksDisabled
+              env: disableOptionalLocks
                 ? gitOptionalLocksDisabledEnv(nonInteractiveGitEnv(effectiveOptions.env))
                 : nonInteractiveGitEnv(effectiveOptions.env),
               mode: 'default'
@@ -150,15 +140,14 @@ async function gitExecFileAsyncUnlocked(
       // Which Git ran: a project's runtime can route it into a distro whatever its cwd.
       span?.setAttribute('git.runs_in', gitRunsIn(resolved))
       const timeoutMs = gitCommandTimeoutMs(args, options.timeout, options.timeoutMsForTest)
-      const readOnly = classifyGitCommand(args) === 'read'
       // ls-remote is network but writes nothing, so like a read it holds no fence past its worker.
       const holdsNoFence = readOnly || args[findGitSubcommandIndex(args)] === 'ls-remote'
       // Set once a child's worker is lost: its permit is back in the pool, so nothing may replay on it.
       let workerLost = false
-      let gitPathRetried = false
       const capture = (
         command: ResolvedCommand
       ): Promise<{ stdout: string | Buffer; stderr: string | Buffer }> => {
+        throwIfWslStopTripped()
         options.observeGitRuntime?.(gitRunsIn(command).toLowerCase())
         let reportTerminated: () => void = () => {}
         terminationState.current = new Promise<void>((resolve) => {
@@ -174,7 +163,7 @@ async function gitExecFileAsyncUnlocked(
         const captureOptions = {
           cwd: command.cwd,
           ownedPosixGroup: process.platform !== 'win32' && !command.wsl,
-          encoding: options.encoding ?? 'utf-8',
+          encoding: (options.encoding ?? 'utf-8') as BufferEncoding,
           maxBuffer: options.maxBuffer,
           timeout: timeoutMs,
           stdin: options.stdin,
@@ -193,10 +182,12 @@ async function gitExecFileAsyncUnlocked(
             }
           },
           workerLossEndsLifetime: holdsNoFence,
+          boundOutputAfterExit: holdsNoFence,
           ...(options.onStderr && { onStderr: options.onStderr }),
-          ...(timeoutMs !== undefined && {
-            createTimeoutError: () => new GitCommandTimeoutError(timeoutMs)
-          })
+          ...(timeoutMs !== undefined &&
+            !options.noTimeout && {
+              createTimeoutError: () => new GitCommandTimeoutError(timeoutMs)
+            })
         }
         const captured = options.terminationBarrier
           ? execFileCaptureToTermination(
@@ -204,6 +195,7 @@ async function gitExecFileAsyncUnlocked(
               command.args,
               {
                 ...captureOptions,
+                timeout: options.noTimeout ? null : timeoutMs,
                 allowTruncatedOutput: options.allowTruncatedOutput,
                 onTreeTerminationVerified: reportTreeVerified
               },
@@ -236,26 +228,22 @@ async function gitExecFileAsyncUnlocked(
             result = await capture(fallback)
             // Why: matching failures can be normal Git control flow; only a successful login retry proves the direct environment was insufficient.
             disableDirectWslGitAfterSuccessfulFallback(wasMissing, resolved)
-            return capturedGitTextResult(result, fallback)
-          }
-          if (isStaleHostGitBinaryError(error, resolved, gitPathRetried, options.signal)) {
-            // Cached git.exe is gone; drop it and resolve once more before failing the spawn.
-            gitPathRetried = true
-            invalidateWindowsPathExecutableCache('git')
-            await terminationState.current
-            if (options.canStart?.() === false || (await options.beforeStart?.()) === false) {
-              throw createAbortError()
+            const { stdout, stderr } = result
+            return {
+              stdout: readCapturedGitString(stdout as string, fallback),
+              stderr: stderr as string
             }
-            resolved = await resolveGitCommandAsync(args, effectiveOptions, false, true)
-            result = await capture(resolved)
-            return capturedGitTextResult(result, resolved)
           }
           if (options.useConfiguredSshCommandForNetwork && error && typeof error === 'object') {
             Object.assign(error, { gitSshPolicyMode: policy.mode })
           }
           throw error
         }
-        return capturedGitTextResult(result, resolved)
+        const { stdout, stderr } = result
+        return {
+          stdout: readCapturedGitString(stdout as string, resolved),
+          stderr: stderr as string
+        }
       }
       try {
         options.admissionSignal?.throwIfAborted()
@@ -285,6 +273,12 @@ async function gitExecFileAsyncUnlocked(
 
 export function gitExecFileAsync(args: string[], callerOptions: GitExecOptions) {
   const options = routeLocalGitOptions(callerOptions)
+  try {
+    // Before the fetch-head lock reads the git dir over 9P, which could boot the distro (E9).
+    assertWslBridgePathOnline(options.cwd)
+  } catch (error) {
+    return Promise.reject(error)
+  }
   const releaseMutation = trackGitWorktreeMutation(args, options)
   const releaseRefMutation = trackGitRefMutation(args, options.stdin)
   const terminationState: { current: Promise<void> | null } = { current: null }

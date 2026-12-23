@@ -1,3 +1,4 @@
+import { BOT_ANSWER_CORRECTION } from '../../../rpc/methods/orchestration/messaging/bot-request-answer'
 import type { z } from 'zod'
 import type { OrcaRuntimeService } from '../../../orca-runtime'
 import { PeerMailRelayPayload } from '../../../../../shared/rpc-contract/orchestration/orchestration-peer-mail-params'
@@ -6,7 +7,16 @@ import type { OrchestrationDb } from '../../db/orchestration-db'
 import type { PeerMailConversationRow } from '../../db/federation/peer-mail-store'
 import type { MessageRow } from '../../db/orchestration-records'
 import { presentImportedPeerItem } from '../../mailbox/formatting/imported-peer-item-presentation'
+import { getPublishedHostDescriptor } from '../../../hosts/platform-probe/host-descriptor'
 import { peerMailLocalRecipient } from './peer-mail-delivery'
+import {
+  stripPeerMailSenderBotIdentity,
+  type PeerMailSenderSnapshotOptions
+} from './peer-mail-sender-snapshot'
+import {
+  botRequestNoticePayload,
+  retireBotRequestNotice
+} from '../../db/bot-requests/bot-request-outcomes'
 import { settlePeerQuestionsOut } from './peer-questions-out'
 import { getAgentSessionAttachmentStore } from '../../../../native-chat/agent-session-attachments/agent-session-attachment-store-registry'
 import { localizePeerMailAttachments } from '../../../rpc/methods/orchestration/messaging/peer-mail-attachment-pull'
@@ -23,7 +33,8 @@ export async function storePeerReply(
   db: OrchestrationDb,
   conversation: PeerMailConversationRow,
   messageId: string,
-  payload: z.infer<typeof PeerMailRelayPayload>
+  payload: z.infer<typeof PeerMailRelayPayload>,
+  options?: { verifiedHostId?: string | null; stripBotIdentity?: boolean }
 ): Promise<MessageRow | undefined> {
   const handle = peerMailLocalRecipient(runtime, conversation)
   // Peer-mail replies come home to this Orca's own sender handle, never a terminal agent's id.
@@ -33,10 +44,28 @@ export async function storePeerReply(
     handle,
     keepLegacyAttachedRouting: true
   })
-  const presented = presentImportedPeerItem({ kind: 'peer_mail', ...payload })
+  const sender = options?.stripBotIdentity
+    ? stripPeerMailSenderBotIdentity(payload.sender)
+    : payload.sender
+  const runtimeId = typeof runtime.getRuntimeId === 'function' ? runtime.getRuntimeId() : undefined
+  const snapshotOptions: PeerMailSenderSnapshotOptions = {
+    ownInstallationId: runtimeId
+      ? getPublishedHostDescriptor(runtimeId)?.installationId
+      : undefined,
+    verifiedHostId: options?.stripBotIdentity ? undefined : options?.verifiedHostId,
+    teammate: options?.stripBotIdentity === true
+  }
+  const presented = presentImportedPeerItem(
+    { kind: 'peer_mail', ...payload, sender },
+    snapshotOptions
+  )
+  const mailbox = {
+    to: recipient.ok ? recipient.to : handle,
+    runId: recipient.ok ? recipient.runId : undefined
+  }
   const admitted = await admitReplyAttachments(payload.attachments, {
     body: presented.body,
-    to: recipient.ok ? recipient.to : handle,
+    to: mailbox.to,
     payload: presented.payload
   })
   const { from, body: _presentedBody, payload: _presentedPayload, ...carried } = presented
@@ -47,16 +76,37 @@ export async function storePeerReply(
       id: messageId,
       ...carried,
       from,
-      to: recipient.ok ? recipient.to : handle,
+      ...mailbox,
       subject: payload.subject,
       body: admitted.body,
+      ...(payload.notice ? { payload: botRequestNoticePayload(payload.notice.requestId) } : {}),
       ...(admitted.payload !== undefined ? { payload: admitted.payload } : {}),
       threadId: payload.threadId ?? undefined,
-      replyTo: payload.replyTo,
-      runId: recipient.ok ? recipient.runId : undefined
+      replyTo: payload.replyTo
     },
     // The reply and the question it settles commit together, so a replay finds both done.
-    onFirstStore: () => settlePeerQuestionsOut(db, conversation.conversation_id, payload)
+    onFirstStore: () => {
+      settlePeerQuestionsOut(db, conversation.conversation_id, payload)
+      if (!payload.botAnswer || payload.notice || !payload.threadId) {
+        return undefined
+      }
+      const { requestId, view } = payload.botAnswer
+      if (payload.replyTo !== undefined && payload.replyTo !== requestId) {
+        return undefined
+      }
+      const seen = retireBotRequestNotice(db, requestId, payload.threadId, {
+        ...mailbox,
+        conversationId: conversation.conversation_id
+      })
+      return seen
+        ? {
+            payload: JSON.stringify({
+              requestId,
+              botAnswer: { ...view, correction: BOT_ANSWER_CORRECTION }
+            })
+          }
+        : undefined
+    }
   })
   return stored.duplicate ? undefined : stored.message
 }
@@ -67,7 +117,8 @@ export async function storePulledPeerReply(
   runtime: OrcaRuntimeService,
   db: OrchestrationDb,
   environmentId: string,
-  item: { conversationId: string; messageId: string; payload: string }
+  item: { conversationId: string; messageId: string; payload: string },
+  options?: { verifiedHostId?: string | null; stripBotIdentity?: boolean }
 ): Promise<MessageRow | undefined> {
   const conversation = db.getPeerMailConversation(item.conversationId)
   const payload = PeerMailRelayPayload.safeParse(safeJson(item.payload))
@@ -80,7 +131,7 @@ export async function storePulledPeerReply(
     return undefined
   }
   const data = await localizePeerMailAttachments(runtime, environmentId, payload.data)
-  const stored = await storePeerReply(runtime, db, conversation, item.messageId, data)
+  const stored = await storePeerReply(runtime, db, conversation, item.messageId, data, options)
   if (stored && data.attachments?.length) {
     const root = getAgentSessionAttachmentStore()?.rootDir
     if (root) {

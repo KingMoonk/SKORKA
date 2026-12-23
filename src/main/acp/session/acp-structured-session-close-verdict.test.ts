@@ -149,11 +149,23 @@ async function openChat(options: OpenOptions = {}) {
         agentCapabilities: { sessionCapabilities: { resume: {} } }
       })
     )
+    const listedModels = {
+      currentModelId: 'gemini-4-neon-high',
+      availableModels: [{ modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }]
+    }
     next.on('session/new', (req) =>
-      next.reply(req, { sessionId: SESSION, configOptions: modeConfigOptions() })
+      next.reply(req, {
+        sessionId: SESSION,
+        models: listedModels,
+        configOptions: modeConfigOptions()
+      })
     )
     next.on('session/resume', (req) =>
-      next.reply(req, { sessionId: SESSION, configOptions: modeConfigOptions() })
+      next.reply(req, {
+        sessionId: SESSION,
+        models: listedModels,
+        configOptions: modeConfigOptions()
+      })
     )
     next.on('session/set_config_option', (req) => {
       const value = readParamString(req.params, 'value') ?? 'default'
@@ -326,15 +338,20 @@ function createSharedServerPool(): {
       agentCapabilities: { sessionCapabilities: { resume: {}, close: {} } }
     })
   )
+  const sharedModels = {
+    currentModelId: 'gemini-4-neon-high',
+    availableModels: [{ modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }]
+  }
   agent.on('session/new', (req) =>
     agent.reply(req, {
       sessionId: `shared-session-${++nextSession}`,
+      models: sharedModels,
       configOptions: modeConfigOptions()
     })
   )
   agent.on('session/resume', (req) => {
     const sessionId = readParamString(req.params, 'sessionId') ?? 'shared-session-1'
-    agent.reply(req, { sessionId, configOptions: modeConfigOptions() })
+    agent.reply(req, { sessionId, models: sharedModels, configOptions: modeConfigOptions() })
   })
   agent.on('session/set_config_option', (req) => {
     const value = readParamString(req.params, 'value') ?? 'default'
@@ -430,6 +447,9 @@ describe('ACP close wind-down vs person Stop turn verdicts', () => {
 
     await chat.rig.host.flushAllStreamedEvents({ trigger: 'update' })
     await chat.request(CANCEL)
+    expect(
+      chat.rig.store.getRecord(HOST_TEST_SESSION)?.lease.deathEvidence?.evictedIdle
+    ).toBeUndefined()
 
     // Reopen host against the same persisted SQLite journal, simulating launch after update.
     chat.rig.crashRestartHostProcess()
@@ -579,29 +599,28 @@ describe('ACP close wind-down vs person Stop turn verdicts', () => {
     ])
   })
 
-  it('queues an unsupported ACP provider steer without session/cancel or Stopped line', async () => {
+  it('keeps ACP cancel-steer steered with no Stopped line', async () => {
     const chat = await openChat({ provider: 'cursor' })
     const first = chat.sendSlack('First task.', 'd-steer-1')
     expect(await first.result).toMatchObject({ ok: true })
-    const firstPrompt = await chat.request(PROMPT, 0)
+    await chat.request(PROMPT, 0)
     await eventually(async () => {
       expect(await chat.turns()).toMatchObject([{ state: 'running' }])
     })
 
     const second = chat.sendSlack('Actually do this instead.', 'd-steer-2')
     expect(await second.result).toMatchObject({ ok: true })
-    expect(chat.agents[0]!.frames.filter((frame) => frame.method === CANCEL)).toHaveLength(0)
-
-    chat.agents[0]!.reply(firstPrompt, { stopReason: 'end_turn' })
+    await chat.request(CANCEL)
     const secondPrompt = await chat.request(PROMPT, 1)
     chat.agents[0]!.reply(secondPrompt, { stopReason: 'end_turn' })
     await eventually(async () => {
       expect(await chat.turns()).toMatchObject([
-        { state: 'completed', outcome: 'success' },
+        { state: 'interrupted', outcome: 'cancellation', steered: true },
         { state: 'completed', outcome: 'success' }
       ])
     })
-    expect(chat.agents[0]!.frames.filter((frame) => frame.method === CANCEL)).toHaveLength(0)
+    const [steeredTurn] = await chat.turns()
+    expect(replyOutcomeOf(steeredTurn!)).toEqual({ outcome: 'unattributed' })
   })
 
   it('keeps a mid-turn permission-mode switch cancellation unchanged', async () => {
@@ -720,5 +739,59 @@ describe('ACP close wind-down vs person Stop turn verdicts', () => {
     expect(await chat.replyRows()).toMatchObject([
       { deliveryId: 'd-legacy', fill: { outcome: 'cancelled' } }
     ])
+  })
+
+  it("does not stamp evictedIdle when host.close(id, 'evict') interrupts an active Antigravity turn", async () => {
+    const chat = await openChat()
+    const sent = chat.sendMessage('Check repository status.')
+    expect(await sent.result).toMatchObject({ ok: true })
+    await chat.request(PROMPT)
+    await eventually(async () => {
+      expect(await chat.turns()).toMatchObject([{ state: 'running' }])
+    })
+
+    const agent = chat.agents[0]!
+    for (const [toolCallId, title] of [
+      ['call-1', 'Run git status'],
+      ['call-2', 'Read build log']
+    ] as const) {
+      agent.notify('session/update', {
+        sessionId: SESSION,
+        update: { sessionUpdate: 'tool_call', toolCallId, title, status: 'pending' }
+      })
+      agent.notify('session/update', {
+        sessionId: SESSION,
+        update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' }
+      })
+    }
+
+    await chat.rig.host.close(HOST_TEST_SESSION, 'evict')
+    await chat.request(CANCEL)
+
+    const [cutTurn] = await chat.turns()
+    expect(cutTurn).toMatchObject({ state: 'interrupted' })
+    expect(cutTurn!.outcome).toBeUndefined()
+    expect(verdictOf(cutTurn!)).toBe('interruption')
+    expect(chat.rig.store.getRecord(HOST_TEST_SESSION)?.lease.deathEvidence).toMatchObject({
+      kind: 'exit-observed'
+    })
+    expect(
+      chat.rig.store.getRecord(HOST_TEST_SESSION)?.lease.deathEvidence?.evictedIdle
+    ).toBeUndefined()
+  })
+
+  it('still stamps evictedIdle when releaseIdleSession stops an idle Antigravity session', async () => {
+    const chat = await openChat()
+    const sent = chat.sendMessage('Summarize the diff.')
+    expect(await sent.result).toMatchObject({ ok: true })
+    const promptReq = await chat.request(PROMPT)
+    chat.agents[0]!.reply(promptReq, { stopReason: 'end_turn' })
+    await eventually(async () => {
+      expect(await chat.turns()).toMatchObject([{ state: 'completed', outcome: 'success' }])
+    })
+
+    await chat.rig.host.releaseIdleSession(HOST_TEST_SESSION, true)
+    expect(chat.rig.store.getRecord(HOST_TEST_SESSION)?.lease.claimStatus).toBe('released')
+    expect(chat.rig.store.getRecord(HOST_TEST_SESSION)?.lease.deathEvidence?.evictedIdle).toBe(true)
   })
 })

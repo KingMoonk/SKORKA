@@ -192,12 +192,14 @@ function splitPlainChunks(
 /** Colors `code` in place; its text is unchanged, so layout and copy match the plain fallback. */
 export const NativeChatHighlightedCode = memo(function NativeChatHighlightedCode({
   code,
-  language
+  language,
+  streaming = false
 }: {
   code: string
   language: string
+  streaming?: boolean
 }): React.ReactNode {
-  const progress = useHighlightedSyntax(code, language)
+  const progress = useHighlightedSyntax(code, language, streaming)
   if (!progress) {
     if (!code) {
       return code

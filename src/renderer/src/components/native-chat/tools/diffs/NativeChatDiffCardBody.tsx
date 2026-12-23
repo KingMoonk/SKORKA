@@ -8,6 +8,7 @@ import { nativeChatEditFileDiff } from './native-chat-edit-file-diff'
 import {
   NATIVE_CHAT_DIFF_RENDER_OPTIONS,
   useNativeChatDiffHighlighterFailed,
+  useNativeChatDiffHighlighterReady,
   useNativeChatDiffWorkerPool,
   warmNativeChatDiffHighlighter
 } from './native-chat-diff-worker-pool'
@@ -85,19 +86,21 @@ export default function NativeChatDiffCardBody({
   // A highlighter that cannot load (a stale or offline web client) would never draw the rows.
   const highlighterFailed = useNativeChatDiffHighlighterFailed()
   const converted = useMemo(() => nativeChatEditFileDiff(file), [file])
+  const highlighterReady = useNativeChatDiffHighlighterReady()
   const large = file.lines.length > LARGE_DIFF_LINES
+  const ready = !highlighterFailed && highlighterReady && !large
   const plainLines = useMemo(
     () =>
-      highlighterFailed || large
-        ? file.lines.map((line) =>
+      ready
+        ? null
+        : file.lines.map((line) =>
             line.kind === 'gap'
               ? { kind: 'meta' as const, text: '⋯' }
               : { kind: line.kind, text: line.text }
-          )
-        : null,
-    [file.lines, highlighterFailed, large]
+          ),
+    [file.lines, ready]
   )
-  const pool = useNativeChatDiffWorkerPool(highlighterFailed || large ? undefined : converted?.diff)
+  const pool = useNativeChatDiffWorkerPool(ready ? converted?.diff : undefined)
   const t = useTranslate()
   const gapLabel = t('components.native-chat.tool.diffGap', 'Lines not shown')
   const options = useMemo(

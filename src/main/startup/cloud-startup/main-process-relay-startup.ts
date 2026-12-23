@@ -10,7 +10,7 @@ import {
 } from '../../runtime/tailscale'
 import { publishDesktopRelayStatus } from './main-process-relay-status'
 import { mainProcessState as state } from '../main-process-state'
-import { isMainProcessCloudFenced } from './main-process-connector-startup'
+import { isMainProcessCloudFenced } from './cloud-lifecycle'
 
 /**
  * The desktop's or Electron `orca serve`'s remote transport. Phones reach this host over Tailscale

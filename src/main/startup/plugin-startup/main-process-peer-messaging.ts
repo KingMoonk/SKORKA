@@ -9,7 +9,8 @@ import {
   type PeerApprovalRequest
 } from '../../security/peer-messaging'
 
-export function initializeMainProcessPeerMessaging(pluginService: PluginService): void {
+/** Returns the undo, so a retried plugin startup can register the scheme again. */
+export function initializeMainProcessPeerMessaging(pluginService: PluginService): () => void {
   let peerMediaHandler: ((request: Request) => Promise<Response>) | null = null
   protocol.handle(PEER_MEDIA_SCHEME, async (request) => {
     if (!peerMediaHandler) {
@@ -63,7 +64,7 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
     security.toolGate.setApprovalCallback(requestApproval)
   })
 
-  subscribeInboundPeerMessages((inbound) => {
+  const unsubscribe = subscribeInboundPeerMessages((inbound) => {
     pluginService.emitEvent('peer.messageReceived', {
       messageId: inbound.messageId,
       receivedAtIso: inbound.receivedAtIso,
@@ -87,4 +88,8 @@ export function initializeMainProcessPeerMessaging(pluginService: PluginService)
       delivery: inbound.sessionDelivery?.delivery ?? 'inbox'
     })
   })
+  return () => {
+    unsubscribe()
+    protocol.unhandle(PEER_MEDIA_SCHEME)
+  }
 }
