@@ -58,3 +58,10 @@ Every change must consider these areas:
 ## Git / GitHub
 
 If changing code around `git`, `gh`, source-control, or review behavior read [`docs/agents-md-refs/git-workflow.md`](./docs/agents-md-refs/git-workflow.md).
+
+## SKORKA fork
+
+This repo is SKORKA, a fork of Orca ([details](./docs/SKORKA.md)). Open PRs against `KingMoonk/SKORKA` only, never `stablyai/orca`.
+
+- **Never build, run or install a packaged build** (`build:win|mac|linux|unpack`) on a machine with Orca installed: it carries Orca's app id and data folder and would replace the real app and open its data. Run from source: `node config/scripts/development/launch/launch-skorka.mjs` or `pnpm dev`.
+- Do not rename Orca identifiers (app id, `orca`/`orca-dev` names, data folders): other code matches on them.

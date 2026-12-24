@@ -1,6 +1,6 @@
 # SKORKA
 
-SKORKA is a fork of [Orca](https://github.com/stablyai/orca). It keeps Orca's app and adds the changes below. The app, its folders and its commands are still named Orca.
+SKORKA is a fork of [Orca](https://github.com/stablyai/orca). It keeps Orca's app and adds the changes below. Inside, the app still uses Orca's names ([why](#names-and-why-there-is-no-installer)).
 
 ## What is different from Orca
 
@@ -10,6 +10,26 @@ SKORKA is a fork of [Orca](https://github.com/stablyai/orca). It keeps Orca's ap
 - **Skynet plugin, built in.** It gives an inbox for messages from other people's SKORKA over Tailscale, with screenshots, clips and files.
 - **You approve outside messages.** A message from someone else reaches one of your agents only after you say yes, unless you chose "always allow" for that person. While their message drives an agent, the agent's permission requests come to you.
 - **Chat performance harness** for measuring long chats (`config/scripts/performance/native-chat`).
+
+## Running SKORKA
+
+SKORKA runs from this folder's source, beside an installed Orca. You need Git, Node.js 24 and pnpm (`npm install -g pnpm`).
+
+```sh
+node config/scripts/development/launch/launch-skorka.mjs
+```
+
+The launcher updates the checkout when it is on a clean `main`, installs dependencies when they changed, then starts the app with its window titled SKORKA. The first start, and the first start after an update, takes several minutes. Keep the terminal open: closing it closes SKORKA. `--no-update` skips the update and `--dry-run` only prints what would happen.
+
+On Windows, a desktop shortcut can run it: target `cmd.exe`, arguments `/c "node config\scripts\development\launch\launch-skorka.mjs || pause"`, and "Start in" set to this folder.
+
+Started this way, SKORKA keeps its settings and sessions in its own folder (`orca-dev` in your app-data folder, `%APPDATA%\orca-dev` on Windows), so it does not touch an installed Orca's data. Its command-line tool is `orca-dev`. It runs in Orca's developer mode, which opens a debugging port that only programs on the same computer can reach.
+
+## Names, and why there is no installer
+
+Inside, SKORKA still uses Orca's names: the app id `com.stablyai.orca`, the `orca` and `orca-dev` commands, the `orca://` link scheme, the data folders and the update feed. Dozens of files read those names, so renaming them is a large change that would conflict with every Orca update.
+
+**Do not build, run or install a packaged SKORKA** (`pnpm build:win`, `build:mac`, `build:linux`, `build:unpack`) on a computer that has Orca. A packaged build carries Orca's identity: its installer installs over Orca, it opens Orca's data folder, and its updater looks for Orca's releases. Run SKORKA from source instead. A SKORKA installer needs the full rename first.
 
 ## Sending a message between two computers
 
@@ -36,7 +56,7 @@ Fix conflicts by keeping Orca's code and re-applying the SKORKA behaviour on top
 gh pr create --repo KingMoonk/SKORKA --base main
 ```
 
-Orca's scheduled jobs that only make sense for Orca itself (hourly mac build, download badge, runner demand, cache sweeps, Android dependency submission) are turned off on this fork. Turn one back on with `gh workflow enable <file> --repo KingMoonk/SKORKA`.
+Orca's scheduled jobs that only make sense for Orca itself (hourly mac build, download badge, runner demand, cache sweeps, typecheck cache warm-up, Android dependency submission) are turned off on this fork. They have come back on after a merge before, so check after each sync with `gh workflow list --all --repo KingMoonk/SKORKA`. Turn one off or on with `gh workflow disable|enable <file> --repo KingMoonk/SKORKA`.
 
 ## Checks
 
