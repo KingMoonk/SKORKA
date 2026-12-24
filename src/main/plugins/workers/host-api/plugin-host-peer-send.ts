@@ -4,20 +4,26 @@ import { basename } from 'node:path'
 import type { TailnetPeerIdentity } from '../../../../shared/remote-runtime/transport'
 import { readStoreAttachment } from '../../../native-chat/agent-session-attachments/agent-session-attachment-committed'
 import type { AgentSessionAttachmentStore } from '../../../native-chat/agent-session-attachments/agent-session-attachment-store'
-import {
-  TAILNET_PEER_MESSAGING_PORT,
-  getActiveTailscaleTransport
-} from '../../../runtime/tailscale'
+import { getActiveTailscaleTransport } from '../../../runtime/tailscale'
 import type {
   PeerApprovalDecision,
   PeerApprovalRequest,
   PeerMessagingSecurityContext
 } from '../../../security/peer-messaging'
 import { stageLocalFileIntoAttachmentStore } from '../../media/peer-media-protocol'
+import {
+  probeDeviceOverTcp,
+  resolvePeerEndpointUrl,
+  type PeerDeviceProbe,
+  type PeerSendTarget
+} from './plugin-host-peer-endpoint'
+import {
+  describeUnreachablePeer,
+  readJsonString,
+  readRemoteRefusal
+} from './plugin-host-peer-send-replies'
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+export type { PeerDeviceProbe, PeerSendTarget } from './plugin-host-peer-endpoint'
 
 function bufferChunk(chunk: unknown): Buffer {
   if (typeof chunk === 'string') {
@@ -30,23 +36,6 @@ function bufferChunk(chunk: unknown): Buffer {
     return Buffer.from(chunk)
   }
   throw new Error('peer attachment upload chunk was not bytes')
-}
-
-function readJsonString(value: unknown, key: string): string | undefined {
-  if (!isRecord(value)) {
-    return undefined
-  }
-  const field = value[key]
-  return typeof field === 'string' && field.length > 0 ? field : undefined
-}
-
-export type PeerSendTarget = {
-  nodeId?: string
-  dnsName?: string
-  userLogin?: string
-  address?: string
-  port?: number
-  endpoint?: string
 }
 
 export type PeerSendInput = {
@@ -77,29 +66,6 @@ function isLoopbackEndpoint(baseUrl: string): boolean {
   }
 }
 
-function resolvePeerEndpointUrl(
-  target: PeerSendTarget,
-  discoveredPeers: readonly TailnetPeerIdentity[]
-): { baseUrl: string; matchedPeer?: TailnetPeerIdentity } {
-  const matchedPeer = discoveredPeers.find(
-    (peer) =>
-      (target.nodeId && peer.nodeId === target.nodeId) ||
-      (target.dnsName && peer.dnsName.toLowerCase() === target.dnsName.toLowerCase()) ||
-      (target.userLogin && peer.userLogin?.toLowerCase() === target.userLogin.toLowerCase()) ||
-      (target.address && peer.tailnetIps.includes(target.address))
-  )
-  if (target.endpoint) {
-    return { baseUrl: target.endpoint.replace(/\/+$/, ''), matchedPeer }
-  }
-  const host = target.address ?? matchedPeer?.tailnetIp ?? target.dnsName
-  if (!host) {
-    throw new Error('unable to resolve tailnet target address or endpoint')
-  }
-  const port = target.port ?? TAILNET_PEER_MESSAGING_PORT
-  const formattedHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
-  return { baseUrl: `http://${formattedHost}:${port}`, matchedPeer }
-}
-
 export async function sendPeerMessageOverTailnet(
   input: PeerSendInput,
   deps: {
@@ -107,11 +73,19 @@ export async function sendPeerMessageOverTailnet(
     getSecurity: () => PeerMessagingSecurityContext | null
     requestApproval: (request: PeerApprovalRequest) => Promise<PeerApprovalDecision>
     fetchFn: typeof fetch
+    probeDevice?: PeerDeviceProbe
+    discoverPeers?: () => Promise<readonly TailnetPeerIdentity[]>
   }
 ): Promise<PeerSendResult> {
   const security = deps.getSecurity()
-  const discovered = await (getActiveTailscaleTransport()?.discoverPeers() ?? Promise.resolve([]))
-  const { baseUrl, matchedPeer } = resolvePeerEndpointUrl(input.target, discovered)
+  const discovered = await (deps.discoverPeers?.() ??
+    getActiveTailscaleTransport()?.discoverPeers() ??
+    Promise.resolve([]))
+  const { baseUrl, matchedPeer } = await resolvePeerEndpointUrl(
+    input.target,
+    discovered,
+    deps.probeDevice ?? probeDeviceOverTcp
+  )
 
   const peerLogin =
     matchedPeer?.userLogin ??
@@ -121,6 +95,11 @@ export async function sendPeerMessageOverTailnet(
     'unknown'
   const peerNode = matchedPeer?.nodeId ?? input.target.nodeId
   const peerDnsName = matchedPeer?.dnsName ?? input.target.dnsName
+  const who = peerLogin === 'unknown' ? 'the other computer' : peerLogin
+  const post = (path: string, init: Parameters<typeof fetch>[1]): Promise<Response> =>
+    deps.fetchFn(`${baseUrl}${path}`, init).catch((error: unknown) => {
+      throw describeUnreachablePeer(who, baseUrl, error)
+    })
   const localAttachments = input.attachments ?? []
   const attachmentNames = localAttachments.map((filePath) => basename(filePath))
   const auditBase = {
@@ -198,7 +177,7 @@ export async function sendPeerMessageOverTailnet(
       for await (const chunk of createReadStream(filePath)) {
         chunks.push(bufferChunk(chunk))
       }
-      const uploadRes = await deps.fetchFn(`${baseUrl}/peer-messaging/upload`, {
+      const uploadRes = await post('/peer-messaging/upload', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/octet-stream',
@@ -208,6 +187,7 @@ export async function sendPeerMessageOverTailnet(
         body: Buffer.concat(chunks)
       })
       if (uploadRes.status === 429) {
+        const refusal = await readRemoteRefusal(uploadRes)
         await security?.audit.record({
           ...auditBase,
           decision: 'rate_limited',
@@ -217,12 +197,24 @@ export async function sendPeerMessageOverTailnet(
         return {
           sent: false,
           decision: 'rate_limited',
-          reason: 'remote peer rate-limited attachment upload',
+          reason: `${who} is not taking your files right now: ${refusal ?? 'too many files'}. Wait a few minutes, then send again.`,
           attachmentCount: remoteAttachmentPaths.length
         }
       }
       if (!uploadRes.ok) {
-        throw new Error(`peer attachment upload failed with status ${uploadRes.status}`)
+        const refusal = await readRemoteRefusal(uploadRes)
+        await security?.audit.record({
+          ...auditBase,
+          decision: 'denied',
+          reason: `remote-upload-status-${uploadRes.status}`,
+          attachmentCount: remoteAttachmentPaths.length
+        })
+        return {
+          sent: false,
+          decision: 'denied',
+          reason: `${who} did not take the file "${fileName}": ${refusal ?? `status ${uploadRes.status}`}`,
+          attachmentCount: remoteAttachmentPaths.length
+        }
       }
       const uploadedPath = readJsonString(await uploadRes.json(), 'path')
       if (!uploadedPath) {
@@ -233,7 +225,7 @@ export async function sendPeerMessageOverTailnet(
   }
 
   const messageId = input.messageId ?? randomUUID()
-  const deliverRes = await deps.fetchFn(`${baseUrl}/peer-messaging/deliver`, {
+  const deliverRes = await post('/peer-messaging/deliver', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...extraHeaders },
     body: JSON.stringify({
@@ -246,6 +238,7 @@ export async function sendPeerMessageOverTailnet(
   })
 
   if (deliverRes.status === 429) {
+    const refusal = await readRemoteRefusal(deliverRes)
     await security?.audit.record({
       ...auditBase,
       decision: 'rate_limited',
@@ -255,13 +248,13 @@ export async function sendPeerMessageOverTailnet(
     return {
       sent: false,
       decision: 'rate_limited',
-      reason: 'remote peer rate-limited message delivery',
+      reason: `${who} is not taking your message right now: ${refusal ?? 'too many messages'}. Wait a few minutes, then send again.`,
       attachmentCount: remoteAttachmentPaths.length
     }
   }
 
   if (!deliverRes.ok) {
-    const errBody = await deliverRes.text().catch(() => '')
+    const refusal = await readRemoteRefusal(deliverRes)
     await security?.audit.record({
       ...auditBase,
       decision: 'denied',
@@ -271,7 +264,7 @@ export async function sendPeerMessageOverTailnet(
     return {
       sent: false,
       decision: 'denied',
-      reason: errBody || `remote peer rejected delivery (${deliverRes.status})`,
+      reason: `${who} did not take the message: ${refusal ?? `status ${deliverRes.status}`}`,
       attachmentCount: remoteAttachmentPaths.length
     }
   }

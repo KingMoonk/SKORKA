@@ -64,9 +64,9 @@ h2 {
 }
 
 .tabs button,
-.row button,
-.composer button,
-.review button {
+.card button,
+.peer button,
+.composer button {
   border: 1px solid var(--orca-border, #333);
   background: var(--orca-secondary, #1f1f1f);
   color: var(--orca-secondary-foreground, #ececec);
@@ -74,6 +74,16 @@ h2 {
   padding: 3px 8px;
   font: inherit;
   cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.peer-line button,
+.who button {
+  margin-left: auto;
 }
 
 .tabs button[aria-selected="true"] {

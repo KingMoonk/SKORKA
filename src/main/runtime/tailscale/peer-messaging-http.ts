@@ -80,7 +80,15 @@ export function createPeerMessagingHttpHandler(
       return false
     }
 
-    const admission = await admitSocketPeer(req, options)
+    const admission = await admitSocketPeer(
+      req,
+      options,
+      pathname === `${PEER_MESSAGING_ROUTE_PREFIX}/upload`
+        ? 'file'
+        : pathname === `${PEER_MESSAGING_ROUTE_PREFIX}/deliver`
+          ? 'message'
+          : 'other'
+    )
     if (!admission.ok) {
       writeJson(res, admission.status, { ok: false, error: admission.reason })
       return true

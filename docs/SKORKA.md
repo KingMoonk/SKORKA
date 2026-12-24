@@ -25,6 +25,8 @@ On Windows, a desktop shortcut can run it: target `cmd.exe`, arguments `/c "node
 
 Started this way, SKORKA keeps its settings and sessions in its own folder (`orca-dev` in your app-data folder, `%APPDATA%\orca-dev` on Windows), so it does not touch an installed Orca's data. Its command-line tool is `orca-dev`. It runs in Orca's developer mode, which opens a debugging port that only programs on the same computer can reach.
 
+One folder is shared with an installed Orca: `.orca` in your home folder. It holds your keyboard shortcuts, your sign-ins to integrations such as Linear and Jira, and the small scripts that report agent status. A change to a shortcut or a sign-in in one app shows up in the other. Each app rewrites the status scripts when it starts, so if status badges in one app act oddly after the other was updated, restart it.
+
 ## Names, and why there is no installer
 
 Inside, SKORKA still uses Orca's names: the app id `com.stablyai.orca`, the `orca` and `orca-dev` commands, the `orca://` link scheme, the data folders and the update feed. Dozens of files read those names, so renaming them is a large change that would conflict with every Orca update.
@@ -37,10 +39,12 @@ Both people need Tailscale installed and signed in, and each computer must be ab
 
 1. On both computers, open SKORKA, turn on the **Skorka Skynet** plugin and approve its permissions.
 2. While the plugin is on and Tailscale is connected, SKORKA listens for peers on port **41731** of that computer's Tailscale address (the `100.x.x.x` one) and on no other address. Windows may ask to allow network access the first time. Allow it.
-3. In the **Skynet Inbox** panel, fill in the other person's Tailscale login or MagicDNS name, write a message, and send. An endpoint such as `http://100.x.x.x:41731` also works.
-4. The receiver sees a prompt naming the sender. After they approve, the message lands in their inbox, or in the agent session it was sent to.
+3. In the **Skynet Inbox** panel, open **Peers** and press **Message** next to the other person's computer, or type their Tailscale login in the **Inbox** tab. Write a message and send. A login with no computer named goes to the one of their computers that has SKORKA open. An address such as `http://100.x.x.x:41731` also works.
+4. The receiver sees a prompt naming the sender, once per message even when it carries files. After they approve, the message lands in their inbox, or in the agent session it was sent to. The sender's panel shows "Sending" until then, and the reason if it fails.
 
 To stop being asked about someone you trust, tick **Always allow** on their prompt. To hear from certain people only, list their Tailscale logins in the plugin's **Allowed peer logins** setting.
+
+If a send fails with "Could not reach", check on the receiving computer that SKORKA is open with the Skorka Skynet plugin on, that Tailscale is connected, and that the firewall allowed SKORKA. If the receiver leaves the prompt unanswered for about five minutes, the sender is told there is no answer yet. A late yes still delivers that message, so ask before sending it again.
 
 ## Taking in new Orca changes
 

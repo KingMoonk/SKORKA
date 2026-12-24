@@ -1,6 +1,9 @@
 'use strict'
 
 const orca = globalThis.orca
+// Longer than the other computer holds a send while its owner decides.
+const SEND_GIVE_UP_MS = 6 * 60_000
+const PHONE_OS = ['ios', 'android', 'tvos']
 const state = {
   tab: 'peers',
   tailnet: null,
@@ -9,6 +12,12 @@ const state = {
   sessions: [],
   unread: 0
 }
+const pendingSends = new Map()
+const decisionNotes = new Map()
+const decisionErrors = new Map()
+const deciding = new Set()
+let composer = null
+let reviewComposer = null
 
 function el(tag, className, text) {
   const node = document.createElement(tag)
@@ -82,8 +91,70 @@ function selectedPaths(fileInput, pathInput) {
   return paths
 }
 
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
 function showError(parent, error) {
-  parent.append(el('p', 'error', error instanceof Error ? error.message : String(error)))
+  parent.append(el('p', 'error', errorText(error)))
+}
+
+function setStatus(node, text, isError) {
+  node.textContent = text
+  node.className = isError ? 'error' : 'hint'
+}
+
+function labelled(form, label, control) {
+  const wrap = el('label', null, label)
+  wrap.append(control)
+  form.append(wrap)
+  return control
+}
+
+function takeSend(requestId) {
+  const pending = pendingSends.get(requestId)
+  if (pending) {
+    clearTimeout(pending.timer)
+    pendingSends.delete(requestId)
+  }
+  return pending
+}
+
+// Why not one request: a panel request ends after 30 seconds, but the other person may take
+// minutes to allow the message, and it still arrives. The worker posts the result instead.
+function requestSend(name, input) {
+  const requestId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      takeSend(requestId)
+      reject(new Error('No answer yet. If they allow it later, it still arrives: ask them before sending again.'))
+    }, SEND_GIVE_UP_MS)
+    pendingSends.set(requestId, { resolve, timer })
+    orca.plugin
+      .request('send.start', { requestId, name, input })
+      .then((started) => {
+        if (started && started.ok === false && takeSend(requestId)) {
+          resolve(started)
+        }
+      })
+      .catch((error) => {
+        if (takeSend(requestId)) {
+          reject(error)
+        }
+      })
+  })
+}
+
+function startMessage(login, dns) {
+  if (!composer) {
+    composer = buildComposer()
+  }
+  composer.login.value = login || ''
+  composer.dns.value = dns || ''
+  composer.endpoint.value = ''
+  state.tab = 'inbox'
+  render()
+  composer.body.focus()
 }
 
 function renderPeers() {
@@ -127,15 +198,121 @@ function renderPeers() {
     line.append(dot)
     line.append(el('strong', null, peer.userDisplayName || peer.hostname || peer.dnsName || 'peer'))
     line.append(el('span', peer.isSelfOwner ? 'you' : 'external', peer.isSelfOwner ? 'You' : 'Co-dev'))
+    // A phone cannot run this app, so it has no inbox to send to.
+    if (!PHONE_OS.includes(String(peer.os || '').toLowerCase())) {
+      const message = el('button', null, 'Message')
+      message.type = 'button'
+      message.addEventListener('click', () => startMessage(peer.userLogin, peer.dnsName))
+      line.append(message)
+    }
     row.append(line)
     row.append(el('p', 'meta', `${peer.userLogin || 'unknown login'} · ${peer.dnsName || 'no MagicDNS'}`))
     root.append(row)
   }
 }
 
+function syncSessionOptions(select) {
+  const signature = JSON.stringify(state.sessions.map((item) => [item.sessionId, item.title]))
+  if (select.dataset.sessions === signature) {
+    return
+  }
+  select.dataset.sessions = signature
+  const chosen = select.value
+  clear(select)
+  const none = el('option', null, 'Person inbox (no agent session)')
+  none.value = ''
+  select.append(none)
+  for (const item of state.sessions) {
+    const option = el('option', null, item.title || item.sessionId)
+    option.value = item.sessionId
+    select.append(option)
+  }
+  select.value = state.sessions.some((item) => item.sessionId === chosen) ? chosen : ''
+}
+
+function buildComposer() {
+  const form = el('form', 'composer')
+  form.append(el('h2', null, 'Send a message'))
+  const session = labelled(form, 'Session', el('select'))
+  const login = labelled(form, 'Tailscale login', el('input'))
+  login.placeholder = 'friend@example.com'
+  const dns = labelled(form, 'Computer name (optional)', el('input'))
+  dns.placeholder = 'MagicDNS name'
+  const endpoint = labelled(form, 'Address (optional)', el('input'))
+  endpoint.placeholder = 'http://100.x.x.x:41731'
+  const body = el('textarea')
+  body.rows = 3
+  body.placeholder = 'Message'
+  const files = el('input')
+  files.type = 'file'
+  files.multiple = true
+  files.accept = 'image/*,video/*,audio/*,.pdf,.gd,.tscn,.wav,.mp3,.ogg,.mp4,.webm,.mov'
+  const paths = el('textarea')
+  paths.rows = 2
+  paths.placeholder = 'Local file paths, one per line'
+  const send = el('button', null, 'Send')
+  send.type = 'submit'
+  const status = el('p', 'hint')
+  status.setAttribute('role', 'status')
+  form.append(body, files, paths, send, status)
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    const target = {}
+    if (login.value.trim()) {
+      target.userLogin = login.value.trim()
+    }
+    if (dns.value.trim()) {
+      target.dnsName = dns.value.trim()
+    }
+    if (endpoint.value.trim()) {
+      target.endpoint = endpoint.value.trim()
+    }
+    const who = target.userLogin || target.dnsName || target.endpoint
+    if (!who) {
+      setStatus(status, 'Choose who to send to: a Tailscale login, a computer name or an address.', true)
+      return
+    }
+    const attachments = selectedPaths(files, paths)
+    if (!body.value.trim() && attachments.length === 0) {
+      setStatus(status, 'Write a message or add a file.', true)
+      return
+    }
+    send.disabled = true
+    setStatus(
+      status,
+      `Sending to ${who}. If they have not allowed you before, this waits until they answer on their computer.`,
+      false
+    )
+    void requestSend('message.send', {
+      text: body.value,
+      target,
+      ...(session.value ? { targetSessionId: session.value } : {}),
+      attachments
+    })
+      .then((result) => {
+        if (result && result.ok === false) {
+          setStatus(status, result.reason || 'The message was not sent.', true)
+          return
+        }
+        body.value = ''
+        paths.value = ''
+        files.value = ''
+        setStatus(status, `Sent to ${who}.`, false)
+      })
+      .catch((error) => setStatus(status, errorText(error), true))
+      .finally(() => {
+        send.disabled = false
+      })
+  })
+  return { form, session, login, dns, endpoint, body }
+}
+
 function renderInbox() {
   const root = document.getElementById('view-inbox')
-  clear(root)
+  // Why built once: a refresh arrives with every message and would wipe a half-written draft.
+  if (!composer) {
+    composer = buildComposer()
+  }
   const list = el('div', 'card')
   list.append(el('h2', null, 'Inbox'))
   if (state.messages.length === 0) {
@@ -149,6 +326,12 @@ function renderInbox() {
       who.append(el('span', 'meta', message.fromDns))
     }
     who.append(el('span', 'meta', message.kind === 'agent' ? 'to agent' : 'person'))
+    if (message.fromLogin || message.fromDns) {
+      const reply = el('button', null, 'Reply')
+      reply.type = 'button'
+      reply.addEventListener('click', () => startMessage(message.fromLogin, message.fromDns))
+      who.append(reply)
+    }
     row.append(who)
     row.append(el('p', null, message.text || '(attachment)'))
     for (const item of message.media || []) {
@@ -162,83 +345,102 @@ function renderInbox() {
     void orca.plugin.request('inbox.markRead', { all: true }).then(applyInbox).catch((error) => showError(list, error))
   })
   list.append(mark)
-  root.append(list)
-
-  const form = el('form', 'composer')
-  form.append(el('h2', null, 'Reply'))
-  const session = el('select')
-  session.append(el('option', null, 'Person inbox (no agent session)'))
-  session.firstChild.value = ''
-  for (const item of state.sessions) {
-    const option = el('option', null, item.title || item.sessionId)
-    option.value = item.sessionId
-    session.append(option)
+  syncSessionOptions(composer.session)
+  if (composer.form.parentNode === root) {
+    root.replaceChild(list, root.firstChild)
+  } else {
+    root.replaceChildren(list, composer.form)
   }
+}
+
+function sendFailure(result, fallback) {
+  return (result && result.send && result.send.reason) || (result && result.reason) || fallback
+}
+
+function buildReviewComposer() {
+  const form = el('form', 'composer')
+  form.append(el('h2', null, 'New review'))
+  const title = el('input')
+  title.placeholder = 'Title'
+  const prompt = el('textarea')
+  prompt.rows = 3
+  prompt.placeholder = 'What should they look at?'
   const login = el('input')
-  login.placeholder = 'peer login'
-  const dns = el('input')
-  dns.placeholder = 'MagicDNS name'
-  const endpoint = el('input')
-  endpoint.placeholder = 'http://100.x.x.x:41731'
-  const body = el('textarea')
-  body.rows = 3
-  body.placeholder = 'Message'
+  login.placeholder = 'Their Tailscale login'
   const files = el('input')
   files.type = 'file'
   files.multiple = true
-  files.accept = 'image/*,video/*,audio/*,.pdf,.gd,.tscn,.wav,.mp3,.ogg,.mp4,.webm,.mov'
+  files.accept = 'image/*,video/*,audio/*,.pdf,.gd,.tscn'
   const paths = el('textarea')
   paths.rows = 2
-  paths.placeholder = 'Local file paths, one per line'
-  form.append(el('label', null, 'Session'))
-  form.lastChild.append(session)
-  form.append(el('label', null, 'Peer login'))
-  form.lastChild.append(login)
-  form.append(el('label', null, 'DNS'))
-  form.lastChild.append(dns)
-  form.append(el('label', null, 'Endpoint'))
-  form.lastChild.append(endpoint)
-  form.append(body)
-  form.append(files)
-  form.append(paths)
-  const send = el('button', null, 'Send')
+  paths.placeholder = 'Screenshot, clip, or project file paths'
+  const send = el('button', null, 'Request review')
   send.type = 'submit'
+  const status = el('p', 'hint')
+  status.setAttribute('role', 'status')
+  form.append(title, prompt, login, files, paths, send, status)
   form.addEventListener('submit', (event) => {
     event.preventDefault()
-    const target = {}
-    if (login.value.trim()) {
-      target.userLogin = login.value.trim()
-    }
-    if (dns.value.trim()) {
-      target.dnsName = dns.value.trim()
-    }
-    if (endpoint.value.trim()) {
-      target.endpoint = endpoint.value.trim()
-    }
-    void orca.plugin
-      .request('message.send', {
-        text: body.value,
-        target,
-        ...(session.value ? { targetSessionId: session.value } : {}),
-        attachments: selectedPaths(files, paths)
-      })
+    send.disabled = true
+    setStatus(status, 'Sending the review request.', false)
+    void requestSend('design.request', {
+      title: title.value,
+      prompt: prompt.value,
+      target: login.value.trim() ? { userLogin: login.value.trim() } : {},
+      attachments: selectedPaths(files, paths)
+    })
       .then((result) => {
+        if (result && result.thread && !state.designs.some((item) => item.id === result.thread.id)) {
+          state.designs.push(result.thread)
+          renderReviews()
+        }
         if (result && result.ok === false) {
-          showError(form, result.reason || 'send failed')
+          setStatus(status, sendFailure(result, 'The review was not sent.'), true)
           return
         }
-        body.value = ''
+        title.value = ''
+        prompt.value = ''
         paths.value = ''
+        files.value = ''
+        setStatus(status, 'Review requested.', false)
       })
-      .catch((error) => showError(form, error))
+      .catch((error) => setStatus(status, errorText(error), true))
+      .finally(() => {
+        send.disabled = false
+      })
   })
-  form.append(send)
-  root.append(form)
+  return { form }
+}
+
+function decide(thread, status, note) {
+  deciding.add(thread.id)
+  decisionErrors.delete(thread.id)
+  renderReviews()
+  void requestSend('design.decide', { id: thread.id, status, decisionNote: note })
+    .then((result) => {
+      if (result && result.thread) {
+        const index = state.designs.findIndex((item) => item.id === result.thread.id)
+        if (index !== -1) {
+          state.designs[index] = result.thread
+        }
+        decisionNotes.delete(thread.id)
+      }
+      if (result && result.ok === false) {
+        decisionErrors.set(thread.id, sendFailure(result, 'The decision was not sent.'))
+      }
+    })
+    .catch((error) => decisionErrors.set(thread.id, errorText(error)))
+    .finally(() => {
+      deciding.delete(thread.id)
+      renderReviews()
+    })
 }
 
 function renderReviews() {
   const root = document.getElementById('view-reviews')
-  clear(root)
+  if (!reviewComposer) {
+    reviewComposer = buildReviewComposer()
+  }
   const list = el('div', 'card')
   list.append(el('h2', null, 'Gameplay and design reviews'))
   if (state.designs.length === 0) {
@@ -259,6 +461,8 @@ function renderReviews() {
     const note = el('textarea')
     note.rows = 2
     note.placeholder = 'Decision note'
+    note.value = decisionNotes.get(thread.id) || ''
+    note.addEventListener('input', () => decisionNotes.set(thread.id, note.value))
     const actions = el('div', 'actions')
     for (const [status, label] of [
       ['approved', 'Approve'],
@@ -267,74 +471,24 @@ function renderReviews() {
     ]) {
       const button = el('button', null, label)
       button.type = 'button'
-      button.addEventListener('click', () => {
-        void orca.plugin
-          .request('design.decide', { id: thread.id, status, decisionNote: note.value })
-          .then((result) => {
-            if (result && result.thread) {
-              const index = state.designs.findIndex((item) => item.id === result.thread.id)
-              if (index !== -1) {
-                state.designs[index] = result.thread
-              }
-              renderReviews()
-            }
-          })
-          .catch((error) => showError(card, error))
-      })
+      button.disabled = deciding.has(thread.id)
+      button.addEventListener('click', () => decide(thread, status, note.value))
       actions.append(button)
     }
     card.append(note)
     card.append(actions)
+    if (deciding.has(thread.id)) {
+      card.append(el('p', 'hint', 'Sending your decision.'))
+    } else if (decisionErrors.has(thread.id)) {
+      card.append(el('p', 'error', decisionErrors.get(thread.id)))
+    }
     list.append(card)
   }
-  root.append(list)
-
-  const form = el('form', 'composer')
-  form.append(el('h2', null, 'New review'))
-  const title = el('input')
-  title.placeholder = 'Title'
-  const prompt = el('textarea')
-  prompt.rows = 3
-  prompt.placeholder = 'What should they look at?'
-  const login = el('input')
-  login.placeholder = 'peer login'
-  const files = el('input')
-  files.type = 'file'
-  files.multiple = true
-  files.accept = 'image/*,video/*,audio/*,.pdf,.gd,.tscn'
-  const paths = el('textarea')
-  paths.rows = 2
-  paths.placeholder = 'Screenshot, clip, or project file paths'
-  form.append(title)
-  form.append(prompt)
-  form.append(login)
-  form.append(files)
-  form.append(paths)
-  const send = el('button', null, 'Request review')
-  send.type = 'submit'
-  form.addEventListener('submit', (event) => {
-    event.preventDefault()
-    void orca.plugin
-      .request('design.request', {
-        title: title.value,
-        prompt: prompt.value,
-        target: login.value.trim() ? { userLogin: login.value.trim() } : {},
-        attachments: selectedPaths(files, paths)
-      })
-      .then((result) => {
-        if (result && result.ok === false) {
-          showError(form, result.reason || 'request failed')
-          return
-        }
-        if (result && result.thread) {
-          state.designs.push(result.thread)
-          renderReviews()
-        }
-      })
-      .catch((error) => showError(form, error))
-  })
-  form.append(send)
-  root.append(form)
+  if (reviewComposer.form.parentNode === root) {
+    root.replaceChild(list, root.firstChild)
+  } else {
+    root.replaceChildren(list, reviewComposer.form)
+  }
 }
 
 function render() {
@@ -407,6 +561,12 @@ if (orca && orca.plugin) {
       state.tailnet = payload.tailnet
     }
     applyInbox(payload)
+  })
+  orca.plugin.on('skynet.sendDone', (payload) => {
+    const pending = payload ? takeSend(payload.requestId) : undefined
+    if (pending) {
+      pending.resolve(payload.result)
+    }
   })
   orca.plugin.on('skynet.open', () => {
     state.tab = 'inbox'

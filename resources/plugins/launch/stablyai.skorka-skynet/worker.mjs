@@ -48,10 +48,30 @@ export default async function activate(orca) {
   handle('sessions.list', (input) => app.listSessions(input))
   handle('inbox.list', () => app.listInbox())
   handle('inbox.markRead', (input) => app.markRead(input))
-  handle('message.send', (input) => app.sendMessage(input))
-  handle('design.request', (input) => app.designRequest(input))
+  const sends = new Map([
+    ['message.send', (input) => app.sendMessage(input)],
+    ['design.request', (input) => app.designRequest(input)],
+    ['design.decide', (input) => app.designDecide(input)]
+  ])
+  for (const [name, run] of sends) {
+    handle(name, run)
+  }
+  // Why not awaited: a panel request ends after 30 seconds, but the other person may take minutes
+  // to allow the message. The panel gets the result as a post instead.
+  handle('send.start', (input) => {
+    const run = sends.get(input?.name)
+    const requestId = typeof input?.requestId === 'string' ? input.requestId.slice(0, 64) : ''
+    if (!run || !requestId) {
+      return { ok: false, reason: 'unknown send' }
+    }
+    void Promise.resolve()
+      .then(() => run(input.input))
+      .catch((error) => ({ ok: false, reason: error instanceof Error ? error.message : String(error) }))
+      .then((result) => orca.panels.post('skynet.sendDone', { requestId, result: result ?? null }))
+      .catch((error) => orca.log(`skynet send result was not posted: ${String(error)}`))
+    return { ok: true, started: true }
+  })
   handle('design.update', (input) => app.designUpdate(input))
-  handle('design.decide', (input) => app.designDecide(input))
   handle('design.read', (input) => app.designRead(input))
   handle('security.policy', () => app.policy())
 

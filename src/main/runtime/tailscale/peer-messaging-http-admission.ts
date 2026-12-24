@@ -1,39 +1,19 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import {
-  isTailnetIp,
-  type TailnetAdmissionIdentity
-} from '../../../shared/remote-runtime/transport'
-import type {
-  PeerApprovalCallback,
-  PeerApprovalThrottle,
-  PeerAuditLog,
-  PeerMessagingPolicyStore,
-  ThrottledPeerApprovalDecision
-} from '../../security/peer-messaging'
+import { isTailnetIp } from '../../../shared/remote-runtime/transport'
 import { getActiveTailscaleTransport } from './active-tailscale-transport'
+import {
+  enforcePeerPolicy,
+  type AdmittedPeerSender,
+  type PeerAdmissionRequest,
+  type PeerHttpAdmissionDeps
+} from './peer-messaging-http-sender-policy'
 
-export type AdmittedPeerSender = Readonly<{
-  login: string
-  displayName?: string
-  nodeId?: string
-  dnsName?: string
-  tailnetIp?: string
-  tags?: readonly string[]
-  isSelfOwner: boolean
-  verifiedBy: 'tailscale-whois' | 'local-test-token'
-}>
-
-export type PeerHttpAdmissionDeps = {
-  policy: PeerMessagingPolicyStore
-  audit: PeerAuditLog
-  resolveSocketPeer?: (
-    remoteAddress: string,
-    remotePort: number
-  ) => Promise<TailnetAdmissionIdentity | null>
-  requestApproval?: PeerApprovalCallback | null
-  approvals?: PeerApprovalThrottle
-}
+export type {
+  AdmittedPeerSender,
+  PeerAdmissionRequest,
+  PeerHttpAdmissionDeps
+} from './peer-messaging-http-sender-policy'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -164,7 +144,8 @@ export async function writeWebResponseToNode(
 
 export async function admitSocketPeer(
   req: IncomingMessage,
-  deps: PeerHttpAdmissionDeps
+  deps: PeerHttpAdmissionDeps,
+  request: PeerAdmissionRequest = 'other'
 ): Promise<
   { ok: true; sender: AdmittedPeerSender } | { ok: false; status: number; reason: string }
 > {
@@ -210,7 +191,8 @@ export async function admitSocketPeer(
         isSelfOwner,
         verifiedBy: 'local-test-token'
       },
-      deps
+      deps,
+      request
     )
   }
 
@@ -255,63 +237,7 @@ export async function admitSocketPeer(
       isSelfOwner: identity.isSelfOwner,
       verifiedBy: 'tailscale-whois'
     },
-    deps
+    deps,
+    request
   )
-}
-
-async function enforcePeerPolicy(
-  sender: AdmittedPeerSender,
-  deps: PeerHttpAdmissionDeps
-): Promise<
-  { ok: true; sender: AdmittedPeerSender } | { ok: false; status: number; reason: string }
-> {
-  const peer = { userLogin: sender.login, tags: sender.tags, isSelfOwner: sender.isSelfOwner }
-  if (deps.policy.isPeerAllowlisted(peer)) {
-    return { ok: true, sender }
-  }
-
-  const requestApproval =
-    deps.policy.getConfig().inboundMode === 'approve_unlisted' ? deps.requestApproval : null
-  if (requestApproval) {
-    const request = {
-      kind: 'peer_inbound' as const,
-      peerLogin: sender.login,
-      peerDisplayName: sender.displayName,
-      peerDnsName: sender.dnsName,
-      peerNodeId: sender.nodeId,
-      summary: `Allow inbound peer message from ${sender.login}${sender.dnsName ? ` (${sender.dnsName})` : ''}?`,
-      allowRemember: true
-    }
-    const decision: ThrottledPeerApprovalDecision = deps.approvals
-      ? await deps.approvals.ask(request, requestApproval)
-      : await requestApproval(request)
-    if (decision.throttled) {
-      // Not written to the audit file: a refused sender could otherwise fill the disk by retrying.
-      return {
-        ok: false,
-        status: 429,
-        reason: 'an approval for this sender is open or was refused'
-      }
-    }
-    if (decision.approved) {
-      if (decision.rememberPeer) {
-        await deps.policy.rememberPeer(sender.login)
-      }
-      return { ok: true, sender }
-    }
-  }
-
-  await deps.audit.record({
-    direction: 'inbound',
-    peerLogin: sender.login,
-    peerNode: sender.nodeId,
-    peerDnsName: sender.dnsName,
-    decision: 'denied',
-    reason: requestApproval ? 'unlisted-peer-approval-denied' : 'sender-not-in-allowlist'
-  })
-  return {
-    ok: false,
-    status: 403,
-    reason: requestApproval ? 'sender was not approved' : 'sender is not on the peer allowlist'
-  }
 }
