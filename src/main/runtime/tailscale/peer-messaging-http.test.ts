@@ -272,6 +272,58 @@ describe('isolated tailnet /peer-messaging HTTP route & media range serving', ()
     expect(unlistedRes.status).toBe(403)
   })
 
+  it('asks an unlisted sender once for a message and its files, and again for the next message or another device', async () => {
+    const dir = makeTempDir()
+    const store = new AgentSessionAttachmentStore(join(dir, 'agent-session-attachments'), {
+      hasSession: () => true
+    })
+    const security = await createPeerMessagingSecurityContext({ userDataPath: dir })
+    const requestApproval = vi.fn(async () => ({ approved: true }))
+    const handler = createPeerMessagingHttpHandler({
+      getAttachmentStore: () => store,
+      policy: security.policy,
+      rateLimiter: security.rateLimiter,
+      audit: security.audit,
+      approvals: security.approvals,
+      requestApproval,
+      resolveSocketPeer: async (addr) => ({
+        verifiedBy: 'tailscale-whois' as const,
+        isSelfOwner: false,
+        userLogin: 'friend@example.com',
+        nodeId: addr === '100.64.0.10' ? 'node-friend-pc' : 'node-friend-laptop',
+        tailnetIp: addr
+      })
+    })
+    const upload = (remoteAddress: string) =>
+      invokeSyntheticHandler(handler, {
+        method: 'POST',
+        url: '/peer-messaging/upload',
+        remoteAddress,
+        headers: { 'x-orca-attachment-name': 'shot.png' },
+        body: Buffer.from('png-bytes')
+      })
+    const deliver = (remoteAddress: string) =>
+      invokeSyntheticHandler(handler, {
+        method: 'POST',
+        url: '/peer-messaging/deliver',
+        remoteAddress,
+        body: JSON.stringify({ text: 'look at this' })
+      })
+
+    expect((await upload('100.64.0.10')).status).toBe(201)
+    expect((await upload('100.64.0.10')).status).toBe(201)
+    expect((await deliver('100.64.0.10')).status).toBe(200)
+    expect(requestApproval).toHaveBeenCalledTimes(1)
+
+    expect((await deliver('100.64.0.10')).status).toBe(200)
+    expect(requestApproval).toHaveBeenCalledTimes(2)
+
+    expect((await upload('100.64.0.10')).status).toBe(201)
+    expect(requestApproval).toHaveBeenCalledTimes(3)
+    expect((await deliver('100.64.0.11')).status).toBe(200)
+    expect(requestApproval).toHaveBeenCalledTimes(4)
+  })
+
   it('serves uploaded media with HTTP 206 Range scrubbing and blocks traversal / symlink escapes', async () => {
     const dir = makeTempDir()
     const storeDir = join(dir, 'agent-session-attachments')
