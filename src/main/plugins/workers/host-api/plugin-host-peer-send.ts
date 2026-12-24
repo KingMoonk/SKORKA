@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { basename } from 'node:path'
+import type { TailnetPeerIdentity } from '../../../../shared/remote-runtime/transport'
 import { readStoreAttachment } from '../../../native-chat/agent-session-attachments/agent-session-attachment-committed'
 import type { AgentSessionAttachmentStore } from '../../../native-chat/agent-session-attachments/agent-session-attachment-store'
 import { getActiveTailscaleTransport } from '../../../runtime/tailscale'
@@ -73,10 +74,13 @@ export async function sendPeerMessageOverTailnet(
     requestApproval: (request: PeerApprovalRequest) => Promise<PeerApprovalDecision>
     fetchFn: typeof fetch
     probeDevice?: PeerDeviceProbe
+    discoverPeers?: () => Promise<readonly TailnetPeerIdentity[]>
   }
 ): Promise<PeerSendResult> {
   const security = deps.getSecurity()
-  const discovered = await (getActiveTailscaleTransport()?.discoverPeers() ?? Promise.resolve([]))
+  const discovered = await (deps.discoverPeers?.() ??
+    getActiveTailscaleTransport()?.discoverPeers() ??
+    Promise.resolve([]))
   const { baseUrl, matchedPeer } = await resolvePeerEndpointUrl(
     input.target,
     discovered,

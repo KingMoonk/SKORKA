@@ -1,7 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import type { TailnetPeerIdentity } from '../../../../shared/remote-runtime/transport'
-import { setActiveTailscaleTransport } from '../../../runtime/tailscale/active-tailscale-transport'
-import type { TailscaleTransportProvider } from '../../../runtime/tailscale/tailscale-transport-provider'
 import { sendPeerMessageOverTailnet, type PeerSendTarget } from './plugin-host-peer-send'
 
 function device(
@@ -28,10 +26,6 @@ async function deliveredTo(
   devices: TailnetPeerIdentity[],
   listening: string[]
 ): Promise<string> {
-  // Only peer discovery is read on the send path.
-  setActiveTailscaleTransport({
-    discoverPeers: async () => devices
-  } as unknown as TailscaleTransportProvider)
   const posted: string[] = []
   await sendPeerMessageOverTailnet(
     { target, text: 'hello' },
@@ -43,15 +37,14 @@ async function deliveredTo(
         posted.push(String(url))
         return Response.json({ ok: true, delivery: 'inbox' })
       },
-      probeDevice: async (host) => listening.includes(host)
+      probeDevice: async (host) => listening.includes(host),
+      discoverPeers: async () => devices
     }
   )
   return posted.join()
 }
 
 describe('which device a peer message goes to', () => {
-  afterEach(() => setActiveTailscaleTransport(null))
-
   it('sends to the named device, not to another device of the same person', async () => {
     const devices = [
       device('friend-laptop', '100.64.0.21'),
